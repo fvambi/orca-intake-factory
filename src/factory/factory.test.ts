@@ -66,6 +66,27 @@ test('role tags round-trip, and placeholder examples are not tags', () => {
   assert.deepEqual(parseTag(`Task t1, Dispatch d1\n${line}\nBuild the API`), tag)
   assert.equal(parseTag(formatTag({ role: 'lane', run: '<run_id>', lane: '<lane>', board: '<abs path>/board.md' })), null)
   assert.equal(parseTag('no tag here'), null)
+  const review = formatTag({ role: 'reviewer', run: 'run_42', board: '/b/board.md', focus: 'api design' })
+  assert.equal(review, '[intake-factory role=reviewer run=run_42 board=/b/board.md focus="api design"]')
+  assert.deepEqual(parseTag(review), { role: 'reviewer', run: 'run_42', board: '/b/board.md', lane: undefined, focus: 'api design' })
+  assert.equal(parseTag('[intake-factory role=reviewer run=r board=/b focus=<focus>]'), null)
+})
+
+test('a review focus per line starts one reviewer each, taking reviewer agents in turn', () => {
+  const text = renderPipeline('feature', { ...DEFAULT_PIPELINE, reviewFocus: 'correctness\n- security\n\ntests', reviewerAgent: 'codex, claude' })
+  assert.match(text, /   - `\.intake-factory\/<slug>\/review-security\.md` starting with `\[intake-factory role=reviewer run=<run_id> board="<abs path>\/board\.md" focus=security\]`/)
+  assert.match(text, /Start all 3 reviewers together/)
+  assert.match(text, /   - correctness: `orca orchestration worker-start --environment local --spec-file \.intake-factory\/<slug>\/review-correctness\.md --worktree current --agent codex --json`/)
+  assert.match(text, /   - security: `[^`]+--agent claude --json`/)
+  assert.match(text, /   - tests: `[^`]+--agent codex --json`/)
+  assert.match(text, /Wait until every reviewer has reported\. Merge their findings into one list/)
+  const single = renderPipeline('feature', DEFAULT_PIPELINE)
+  assert.ok(!single.includes('Merge their findings'))
+})
+
+test('a reviewer with a focus is told to stay in it', () => {
+  const text = createRoleRegistry().render({ role: 'reviewer', run: 'r1', board: '/b/board.md', focus: 'security' }, DEFAULT_PIPELINE) ?? ''
+  assert.match(text, /^# Intake Factory role protocol: reviewer \(security\)\n\nYou review the integrated change\. You do not edit files\.\n\n\*\*Your focus: security\.\*\* Other reviewers cover the rest at the same time, so stay in your focus\./)
 })
 
 test('the pipeline lists its phases and follows the options', () => {

@@ -182,12 +182,13 @@ export function intakeTools(deps: IntakeToolDeps): McpTool[] {
           role: { type: 'string', description: 'The role from the tag, such as lane or reviewer.' },
           run: { type: 'string', description: 'The Orca orchestration run id.' },
           board: { type: 'string', description: "Absolute path of the run's board.md." },
-          lane: { type: 'string', description: 'The lane id, for lane workers.' }
+          lane: { type: 'string', description: 'The lane id, for lane workers.' },
+          focus: { type: 'string', description: "The reviewer's focus from the tag, such as security." }
         },
         required: ['role', 'run', 'board']
       },
       async call(args) {
-        const tag = { role: text(args.role, 'role'), run: text(args.run, 'run'), board: text(args.board, 'board'), lane: typeof args.lane === 'string' ? args.lane : undefined }
+        const tag = { role: text(args.role, 'role'), run: text(args.run, 'run'), board: text(args.board, 'board'), lane: optional(args.lane), focus: optional(args.focus) }
         const rendered = deps.roles.render(tag, await deps.settings())
         if (!rendered) throw new Error(`Unknown role "${tag.role}". Known roles: ${deps.roles.ids().join(', ')}`)
         return rendered

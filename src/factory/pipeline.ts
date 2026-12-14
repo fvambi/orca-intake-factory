@@ -50,19 +50,57 @@ const lanes: Phase = {
 6. Start a dependent lane only after its dependencies are merged and committed on your branch, so its worktree starts from that code.`
 }
 
+/** One reviewer focus per line of the setting, such as `security`. */
+export const reviewFoci = (o: PipelineOptions): string[] =>
+  o.reviewFocus
+    .split('\n')
+    .map((line) => line.replace(/^\s*[-*\d.)]+\s*/, '').trim())
+    .filter(Boolean)
+
+/** Reviewers take the agents of the `reviewerAgent` list in turn. */
+const reviewerAgent = (o: PipelineOptions, i: number): string => {
+  const agents = o.reviewerAgent.split(',').map((a) => a.trim()).filter(Boolean)
+  return agents.length ? agents[i % agents.length] : '<reviewer agent>'
+}
+
+const fileSlug = (focus: string) => focus.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'review'
+
+const pickReviewer = (o: PipelineOptions) =>
+  o.reviewerAgent.trim()
+    ? ''
+    : ' For `<reviewer agent>` pick a different agent than the lanes when one is installed (`orca agent installed`), so the review is independent; else use your own.'
+
+const startReviewer = (file: string, agent: string) =>
+  `\`orca orchestration worker-start --environment local --spec-file ${file} --worktree current --agent ${agent} --json\``
+
 const review: Phase = {
   id: 'review',
   title: 'Review',
-  render: (_kind, o) => `1. When every lane is merged and the checks pass, call \`run_status\` with \`phase: "review"\` and write \`.intake-factory/<slug>/review.md\`, starting with
+  render: (_kind, o) => {
+    const foci = reviewFoci(o)
+    const what = 'naming the diff to review (`git diff <base>...<your branch>`), the plan and the acceptance criteria'
+    if (!foci.length)
+      return `1. When every lane is merged and the checks pass, call \`run_status\` with \`phase: "review"\` and write \`.intake-factory/<slug>/review.md\`, starting with
    \`${formatTag({ role: 'reviewer', run: '<run_id>', board: '<abs path>/board.md' })}\`
-   naming the diff to review (\`git diff <base>...<your branch>\`), the plan and the acceptance criteria, and ending with the text \`role_protocol\` returns for that tag.
-2. Start the reviewer in your workspace (it reads, it does not edit): \`orca orchestration worker-start --environment local --spec-file <review file> --worktree current --agent ${o.reviewerAgent.trim() || '<reviewer agent>'} --json\`, then end your turn.${o.reviewerAgent.trim() ? '' : ' For `<reviewer agent>` pick a different agent than the lanes when one is installed (`orca agent installed`), so the review is independent; else use your own.'}`
+   ${what}, and ending with the text \`role_protocol\` returns for that tag.
+2. Start the reviewer in your workspace (it reads, it does not edit): ${startReviewer('<review file>', reviewerAgent(o, 0))}, then end your turn.${pickReviewer(o)}`
+    const specs = foci.map((focus) => `   - \`.intake-factory/<slug>/review-${fileSlug(focus)}.md\` starting with \`${formatTag({ role: 'reviewer', run: '<run_id>', board: '<abs path>/board.md', focus })}\``)
+    const starts = foci.map((focus, i) => `   - ${focus}: ${startReviewer(`.intake-factory/<slug>/review-${fileSlug(focus)}.md`, reviewerAgent(o, i))}`)
+    return `1. When every lane is merged and the checks pass, call \`run_status\` with \`phase: "review"\` and write one review spec per focus, each ${what}, and ending with the text \`role_protocol\` returns for its tag (pass the \`focus\`):
+${specs.join('\n')}
+2. Start all ${foci.length} reviewers together in your workspace (they read, they do not edit), from one shell command, then end your turn:
+${starts.join('\n')}${pickReviewer(o)}`
+  }
 }
 
 const feedback: Phase = {
   id: 'feedback',
   title: 'Feedback',
-  render: (_kind, o) => `1. Call \`run_status\` with \`phase: "feedback"\`. Verify each review finding against the code. Send each confirmed one to its owning lane as a follow-up: \`orca orchestration send --to dispatch:<id> --type handoff --subject "review: <finding>" --body-file <file>\`. A finished worker reopens for it. Record the findings on the board.
+  render: (_kind, o) => `1. Call \`run_status\` with \`phase: "feedback"\`. ${
+    reviewFoci(o).length
+      ? 'Wait until every reviewer has reported. Merge their findings into one list: findings that name the same problem (same `file:line` or the same cause) become one, with the highest severity. Then verify each against the code.'
+      : 'Verify each review finding against the code.'
+  } Send each confirmed one to its owning lane as a follow-up: \`orca orchestration send --to dispatch:<id> --type handoff --subject "review: <finding>" --body-file <file>\`. A finished worker reopens for it. Record the findings on the board.
 2. When the lanes report back, call \`run_status\` with \`phase: "lanes"\` while they work, merge again, rerun the checks, and send the changed parts to review again (\`phase: "review"\`). Stop after ${o.maxReviewRounds} review round(s); remaining findings go into the PR as known issues.
 3. Show the person what was built: summary, how to try it, review outcome, open issues. Route their feedback to the owning lanes the same way.
 4. ${o.prApproval ? '**Gate:** call `run_status` with `phase: "pr-gate"`, then wait for the person to approve opening the pull request.' : 'Go on to the PR when the person has no further feedback.'}`
