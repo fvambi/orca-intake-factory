@@ -2,6 +2,8 @@
 
 An [Orca](https://github.com/stablyai/orca) plugin that makes agents **analyse first, then ask, then deliver**.
 
+![A feature request goes through intake questions, a plan, two lanes, two focused reviewers and a draft PR, while the status bar follows each phase](docs/demo.gif)
+
 When you ask an agent to set up a project or build a feature, it first reads the code. Then it asks you questions tailored to that code, waits for your answers, and confirms a plan. After that it delivers the work through Orca's orchestration:
 
 ```
