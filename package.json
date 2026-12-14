@@ -10,9 +10,9 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "test": "orca plugin test .",
-    "test:ci": "node --experimental-strip-types --import ./scripts/ci/register.mjs --test src/factory/factory.test.ts",
+    "test:ci": "node --experimental-strip-types --import ./scripts/ci/register.mjs --test 'src/factory/*.test.ts'",
     "validate": "orca plugin validate .",
-    "types": "orca plugin types ."
+    "types": "orca plugin types . && git add -f .orca/types"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
