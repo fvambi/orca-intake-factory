@@ -5,6 +5,11 @@ import type { DecisionEntry, IntakeKind, IntakeOptions, Profile, QuestionPack } 
 
 const full = (o: IntakeOptions) => o.pipeline === 'full'
 
+const reportStep = (o: IntakeOptions) =>
+  full(o)
+    ? '\n   When you start asking, pick a short slug for this work (such as `csv-export`) and call `run_status` (Intake Factory MCP server) with `workspace_path`, `slug`, `phase: "intake"`, `kind`, `request` and `agent` (your own agent id).'
+    : ''
+
 const confirmStep = (o: IntakeOptions) =>
   full(o)
     ? '3. **Confirm, then deliver.** Summarise the decisions and ask for a go-ahead, then run the delivery pipeline below.'
@@ -82,7 +87,7 @@ ${describeProfile(profile)}
 
 ## Steps
 
-${ANALYSE[kind]}
+${ANALYSE[kind]}${reportStep(options)}
 ${confirmStep(options)}
 
 ## Rules

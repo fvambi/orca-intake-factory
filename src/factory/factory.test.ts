@@ -79,6 +79,9 @@ test('the pipeline lists its phases and follows the options', () => {
   assert.match(text, /gh pr create --title/)
   assert.match(text, /\*\*End the file with the text the `role_protocol` tool \(Intake Factory MCP server\) returns for that tag:\*\*/)
   assert.match(text, /ending with the text `role_protocol` returns for that tag/)
+  assert.match(text, /\*\*Gate:\*\* call `run_status` with `phase: "pr-gate"`/)
+  assert.match(text, /update the board, and call `run_status` with the new `lanes_done`/)
+  assert.match(text, /call `run_status` with `phase: "done"`/)
 })
 
 test('roles render their protocol with the tag, and new roles can be registered', () => {

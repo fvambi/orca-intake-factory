@@ -14,7 +14,7 @@ import { shellQuote, splitPrompt } from './command'
 main.runtime.mcpPort = 0
 main.runtime.now = () => Date.UTC(2026, 11, 14, 12, 0, 0)
 
-const CAPS = ['workspace:read', 'agent:launch', 'settings:own']
+const CAPS = ['workspace:read', 'agent:launch', 'settings:own', 'storage:own', 'notifications:show', 'agent:read']
 const HOOKS = ['agent.launch.before', 'agent.prompt.before']
 const COMMANDS = ['intake.project', 'intake.feature', 'intake.status']
 
@@ -50,7 +50,8 @@ const mount = (path: string, settings: Record<string, unknown> = {}, hostId = 'l
           truncated: false
         },
         'workspace.readContext': { workspaceId: hookWorkspaceId, branch: 'main', displayName: 'app', terminals: [] },
-        'agent.launch': { terminalId: 't9' }
+        'agent.launch': { terminalId: 't9' },
+        'agents.list': { agents: [] }
       }
     })
   })
@@ -280,7 +281,7 @@ test('splitPrompt reads shell-quoted prompts and leaves other commands alone', (
 })
 
 test('the MCP server answers initialize with the protocol and lists its tools', async () => {
-  const tools = intakeTools({ settings: async () => DEFAULTS, roles: createRoleRegistry(), brief: async (kind, path) => `${kind} brief for ${path}`, recordDecisions: async () => 'recorded' })
+  const tools = intakeTools({ settings: async () => DEFAULTS, roles: createRoleRegistry(), brief: async (kind, path) => `${kind} brief for ${path}`, recordDecisions: async () => 'recorded', runStatus: async () => 'ok' })
   const options = { port: 0, name: 'intake-factory', version: '0.1.0', instructions: async () => mcpInstructions(DEFAULTS), tools, log: () => {} }
   const init = (await handleRpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }, options)) as {
     result: { protocolVersion: string; instructions: string; capabilities: unknown }
@@ -291,7 +292,7 @@ test('the MCP server answers initialize with the protocol and lists its tools', 
   assert.match(init.result.instructions, /call `role_protocol` with the tag's values/)
   assert.equal(await handleRpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, options), null)
   const list = (await handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, options)) as { result: { tools: { name: string }[] } }
-  assert.deepEqual(list.result.tools.map((t) => t.name), ['intake_brief', 'record_decisions', 'role_protocol'])
+  assert.deepEqual(list.result.tools.map((t) => t.name), ['intake_brief', 'record_decisions', 'run_status', 'role_protocol'])
   const call = (await handleRpc(
     { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'intake_brief', arguments: { kind: 'feature', workspace_path: '/w' } } },
     options
@@ -362,4 +363,68 @@ test('a git folder Orca does not know is read and written; a remote workspace ge
     'Intake Factory did not write in `/home/me/app`: it is not a folder on this machine. Append this to `.intake-factory/decisions.md` in your workspace yourself, creating the file if needed:\n\n## 2026-12-14 feature\n\n- [adhoc.x] Q? → A\n'
   )
   await remote.deactivate()
+})
+
+const NOW = Date.UTC(2026, 11, 14, 12, 0, 0)
+const at = (minutes: number) => (main.runtime.now = () => NOW + minutes * 60_000)
+
+test('run_status stores the run, drives the status bar, and returns the PR summary at phase pr', async () => {
+  at(0)
+  const path = folder({})
+  const worker = await mount(path, { maxLanes: 1 })
+  const first = await call(worker, 'run_status', { workspace_path: `${path}/src`, slug: 'demo', phase: 'lanes', lanes_total: 2, lanes_done: 1, agent: 'codex' })
+  assert.equal(
+    first,
+    `Run \`demo\` in ${path}: Lanes 1/2 (lanes 1/2, review round 0).\n\nBudget warnings:\n- The plan has 2 lanes, over the limit of 1: re-plan into fewer lanes or get the person's ok.`
+  )
+  const stored = worker.host.data().storage.runs as { key: string; agent: string; workspaceId: string }[]
+  assert.deepEqual(stored.map((r) => [r.key, r.agent, r.workspaceId]), [[`${path}#demo`, 'codex', LIST_ID]])
+  const bars = worker.host.callsOf('statusBar.update') as { text: string; icon: string }[]
+  assert.deepEqual([bars.at(-1)?.text, bars.at(-1)?.icon], ['Intake · demo: Lanes 1/2', 'activity'])
+  const notes = worker.host.callsOf('notifications.show') as { title: string }[]
+  assert.deepEqual(notes.map((n) => n.title), ['Intake Factory: demo is over budget'])
+  at(30)
+  const pr = await call(worker, 'run_status', { workspace_path: path, slug: 'demo', phase: 'pr', lanes_done: 2 })
+  assert.match(pr, /Paste this at the end of the PR body:\n\n### Intake Factory run\n\n- Duration: 30m\n- Lanes: 2\/2/)
+  assert.equal(worker.host.callsOf('notifications.show').length, 1)
+  const bad = call(worker, 'run_status', { workspace_path: path, slug: 'demo', phase: 'plan' })
+  await assert.rejects(bad, /A run cannot go back from pr to plan\./)
+  await worker.deactivate()
+  at(0)
+})
+
+test('intake.status lists active runs and flags a run whose conductor is gone', async () => {
+  at(0)
+  const path = folder({})
+  const worker = await mount(path)
+  await call(worker, 'run_status', { workspace_path: path, slug: 'demo', phase: 'lanes', lanes_total: 2 })
+  at(1)
+  assert.equal(await worker.command('intake.status'), `Intake Factory is on; pipeline full.\nMCP server: intake-factory at http://127.0.0.1:47713/mcp\nActive runs:\n- demo in ${path}: Lanes 0/2, lanes 0/2, review round 0, 1m old`)
+  at(3)
+  assert.match(String(await worker.command('intake.status')), /- demo in .+: Lanes 0\/2, lanes 0\/2, review round 0, 3m old, stalled: run Intake Factory: Resume$/)
+  const bars = worker.host.callsOf('statusBar.update') as { text: string; icon: string }[]
+  assert.deepEqual([bars.at(-1)?.text, bars.at(-1)?.icon], ['Intake · demo: stalled', 'warning'])
+  const notes = worker.host.callsOf('notifications.show') as { title: string }[]
+  assert.deepEqual(notes.map((n) => n.title), ['Intake Factory: demo has stalled'])
+  await worker.command('intake.status')
+  assert.equal(worker.host.callsOf('notifications.show').length, 1)
+  await worker.deactivate()
+  at(0)
+})
+
+test('a run at a gate, or during the intake, is never stalled by time alone', async () => {
+  at(0)
+  const path = folder({})
+  const worker = await mount(path)
+  worker.host.respond('agents.list', { agents: [{ terminalId: 't1', title: 'claude', agent: 'claude', state: 'done', stateStartedAt: NOW }] })
+  await call(worker, 'run_status', { workspace_path: path, slug: 'a', phase: 'plan-gate' })
+  await call(worker, 'run_status', { workspace_path: path, slug: 'b', phase: 'intake' })
+  await call(worker, 'run_status', { workspace_path: path, slug: 'c', phase: 'lanes' })
+  at(25)
+  const status = String(await worker.command('intake.status'))
+  assert.match(status, /- a in .+: waiting for you, lanes 0\/0, review round 0, 25m old\n/)
+  assert.match(status, /- b in .+: Intake, lanes 0\/0, review round 0, 25m old\n/)
+  assert.match(status, /- c in .+: Lanes 0\/0, lanes 0\/0, review round 0, 25m old, stalled: run Intake Factory: Resume$/)
+  await worker.deactivate()
+  at(0)
 })

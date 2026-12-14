@@ -17,6 +17,8 @@ import { insertAfterExecutable, shellQuote, splitPrompt, withPrompt } from './co
 import { DEFAULTS, VERSION, type Settings } from './settings.ts'
 import { startMcpServer } from './mcp.ts'
 import { intakeTools, MCP_NAME, MCP_PORT, mcpInstructions } from './agent-mcp.ts'
+import { createTracker, type Tracker } from './tracker.ts'
+import { budgetWarnings, duration, isActive, phaseText, runSummary } from './runs.ts'
 
 export const MARKER = 'Intake Factory'
 export const REPO_CONFIG = '.intake-factory.json'
@@ -28,8 +30,8 @@ type Kit = { protocol: string; project: string; feature: string }
 /** Agents whose CLI takes `--append-system-prompt`. */
 const SYSTEM_PROMPT_AGENTS = new Set(['claude'])
 
-
 let mcp: { close(): void } | null = null
+let tracker: Tracker | null = null
 
 /** Tests set `mcpPort` to 0 so mounting the worker starts no server, and pin the clock. */
 export const runtime = { mcpPort: MCP_PORT, now: () => Date.now() }
@@ -37,6 +39,8 @@ export const runtime = { mcpPort: MCP_PORT, now: () => Date.now() }
 export function deactivate(): void {
   mcp?.close()
   mcp = null
+  tracker?.stop()
+  tracker = null
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
@@ -216,6 +220,15 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** Path rules shared by every MCP tool: see `placeOf`. */
   const placeAt = async (path: string): Promise<Place> => placeOf(path, await workspaceAt(path).catch(() => null))
 
+  /** Runs are keyed by the workspace's own path, so calls from a subfolder land on the same run. */
+  const runBase = async (path: string, slug: string) => {
+    const place = await placeAt(path)
+    return { workspacePath: place.workspace?.path ?? place.root ?? path.replace(/\/+$/, ''), workspaceId: place.workspace?.id ?? null, slug }
+  }
+
+  const runs = createTracker(orca, { settings: loadSettings, now: () => runtime.now(), port: MCP_PORT })
+  tracker = runs
+
   // Chats and orchestration workers never pass through hooks; the MCP server reaches them all.
   const tools = intakeTools({
     settings: loadSettings,
@@ -242,6 +255,14 @@ export default function activate(orca: OrcaWorkerApi): void {
         }
       }
       return `Intake Factory did not write in \`${path}\`: ${reason}. Append this to \`${target}\` in your workspace yourself, creating the file if needed:\n\n${markdown}`
+    },
+    async runStatus(path, slug, update) {
+      const { state, warnings } = await runs.update(await runBase(path, slug), update)
+      orca.log(`run_status ${state.key}: ${state.phase}`)
+      const lines = [`Run \`${state.slug}\` in ${state.workspacePath}: ${phaseText(state)} (lanes ${state.lanes.done}/${state.lanes.total}, review round ${state.reviewRound}).`]
+      if (warnings.length) lines.push('', 'Budget warnings:', ...warnings.map((w) => `- ${w}`))
+      if (state.phase === 'pr') lines.push('', 'Paste this at the end of the PR body:', '', runSummary(state, runtime.now()))
+      return lines.join('\n')
     }
   })
   // Panels and tests reach the same tools without the network.
@@ -257,16 +278,28 @@ export default function activate(orca: OrcaWorkerApi): void {
     version: VERSION,
     instructions: async () => mcpInstructions(await loadSettings()),
     tools,
-    log: (line) => orca.log(line)
+    log: (line) => orca.log(line),
+    onState: (state) => runs.setServer(state)
   })
+  runs.start()
 
   orca.commands.register('intake.status', async () => {
     const s = await loadSettings()
-    return `Intake Factory is ${s.enabled ? 'on' : 'off'}; pipeline ${s.pipeline}. Agents reach it through the MCP server ${MCP_NAME} at http://127.0.0.1:${MCP_PORT}/mcp.`
+    await runs.poll()
+    const now = runtime.now()
+    const active = (await runs.list()).filter(isActive)
+    const lines = [
+      `Intake Factory is ${s.enabled ? 'on' : 'off'}; pipeline ${s.pipeline}.`,
+      runs.serverLine() ?? `MCP server: ${MCP_NAME} at http://127.0.0.1:${MCP_PORT}/mcp`,
+      active.length ? 'Active runs:' : 'No active runs.'
+    ]
+    for (const run of active) {
+      const flags = runs.isStalled(run.key) ? ', stalled: run Intake Factory: Resume' : ''
+      lines.push(`- ${run.slug} in ${run.workspacePath}: ${phaseText(run)}, lanes ${run.lanes.done}/${run.lanes.total}, review round ${run.reviewRound}, ${duration(now - run.startedAt)} old${flags}`)
+      for (const warning of budgetWarnings(run, s, now)) lines.push(`  - ${warning}`)
+    }
+    return lines.join('\n')
   })
-  void orca.host
-    .call('statusBar.update', { id: 'intake', text: 'Intake', tooltip: `Intake Factory: agents analyse, ask, then deliver (MCP on port ${MCP_PORT})` })
-    .catch(() => undefined)
   orca.commands.register('intake.project', launchIntake('project'))
   orca.commands.register('intake.feature', launchIntake('feature'))
 }
