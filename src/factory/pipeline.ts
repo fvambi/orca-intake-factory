@@ -38,14 +38,13 @@ const plan: Phase = {
 const lanes: Phase = {
   id: 'lanes',
   title: 'Lanes',
-  render: (_kind, o) => `0. Call \`run_status\` with \`phase: "lanes"\`.
-1. For each lane write \`.intake-factory/<slug>/lanes/<lane>.md\`. Its **first line** is the role tag, with the board's absolute path:
+  render: (_kind, o) => `1. For each lane write \`.intake-factory/<slug>/lanes/<lane>.md\`. Its **first line** is the role tag, with the board's absolute path:
    \`${formatTag({ role: 'lane', run: '<run_id>', lane: '<lane>', board: '<abs path>/board.md' })}\`
    Then: goal, owned paths, the contracts it publishes or uses, acceptance criteria, and the deliverable (commits on its branch plus a \`worker_done\` report). **End the file with the text the \`role_protocol\` tool (Intake Factory MCP server) returns for that tag:** the lane's rules for scope, progress notes and talking to the other lanes.
 2. Create a task per lane: \`orca orchestration task-create --environment local --spec-file <lane file> --task-title "<lane>" --deps '<json array of task ids>' --json\`.
 3. Start the ready tasks, at most ${o.maxParallelLanes} at once, each in its own child worktree, from one shell command (the orchestration skill's parallel-start form):
    \`orca orchestration worker-start --environment local --task <task_id> --worktree new-child --name <slug>-<lane> --agent ${o.laneAgent.trim() || '<your own agent id>'} --json\`
-4. Put each dispatch id and branch on the board, then **end your turn**. Never poll: Orca wakes you.
+4. Put each dispatch id and branch on the board, call \`run_status\` with \`phase: "lanes"\`, then **end your turn**. Never poll: Orca wakes you.
 5. On each wake, handle the whole batch:
    - **question** from a lane: answer it from the plan and intake with \`orca orchestration reply\`; ask the person only when they must decide.
    - **handoff \`contract: …\`**: record it under Contracts on the board, then forward it to every lane that uses it: \`orca orchestration send --to dispatch:<id> --type handoff --subject "contract: …" --body-file <file>\`.
@@ -92,7 +91,7 @@ const review: Phase = {
     const starts = foci.map((focus, i) => `   - ${focus}: ${startReviewer(`.intake-factory/<slug>/review-${fileSlug(focus)}.md`, reviewerAgent(o, i))}`)
     return `1. When every lane is merged and the checks pass, call \`run_status\` with \`phase: "review"\` and write one review spec per focus, each ${what}, and ending with the text \`role_protocol\` returns for its tag (pass the \`focus\`):
 ${specs.join('\n')}
-2. Start all ${foci.length} reviewers together in your workspace (they read, they do not edit), from one shell command, then end your turn:
+2. Start the ${foci.length} reviewers together in your workspace (they read, they do not edit), from one shell command, then end your turn:
 ${starts.join('\n')}${pickReviewer(o)}`
   }
 }

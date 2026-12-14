@@ -85,7 +85,7 @@ test('the plan states the lane cap, and the time budget when there is one', () =
 test('a review focus per line starts one reviewer each, taking reviewer agents in turn', () => {
   const text = renderPipeline('feature', { ...DEFAULT_PIPELINE, reviewFocus: 'correctness\n- security\n\ntests', reviewerAgent: 'codex, claude' })
   assert.match(text, /   - `\.intake-factory\/<slug>\/review-security\.md` starting with `\[intake-factory role=reviewer run=<run_id> board="<abs path>\/board\.md" focus=security\]`/)
-  assert.match(text, /Start all 3 reviewers together/)
+  assert.match(text, /Start the 3 reviewers together/)
   assert.match(text, /   - correctness: `orca orchestration worker-start --environment local --spec-file \.intake-factory\/<slug>\/review-correctness\.md --worktree current --agent codex --json`/)
   assert.match(text, /   - security: `[^`]+--agent claude --json`/)
   assert.match(text, /   - tests: `[^`]+--agent codex --json`/)

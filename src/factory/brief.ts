@@ -54,8 +54,8 @@ const askRules = (options: IntakeOptions): string =>
     options.decisionLog
       ? `- Then save the plan in \`${options.decisionLog}\` (one dated Markdown file per intake) before you start building.`
       : full(options)
-        ? '- After the go-ahead, deliver through the pipeline.'
-        : '- After the go-ahead, implement following the agreed plan.'
+        ? '- Then deliver through the pipeline.'
+        : '- Then implement following the agreed plan.'
   ].join('\n')
 
 const ANALYSE: Record<IntakeKind, string> = {
