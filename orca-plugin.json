@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "intake-factory",
   "name": "Intake Factory",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Agents analyse the project, ask you how a new project or feature should be built, then deliver it through an orchestrated pipeline: plan, parallel lanes that talk to each other, review, feedback and a final PR.",
   "author": {
     "name": "fvambi",
@@ -26,6 +26,15 @@
     },
     {
       "kind": "settings:own"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "notifications:show"
+    },
+    {
+      "kind": "agent:read"
     }
   ],
   "contributes": {
@@ -46,6 +55,11 @@
       {
         "id": "intake.feature",
         "title": "Intake Factory: Build a new feature (interview, then pipeline)",
+        "when": "workspace"
+      },
+      {
+        "id": "intake.resume",
+        "title": "Intake Factory: Resume the last run here",
         "when": "workspace"
       },
       {
@@ -93,7 +107,7 @@
       {
         "key": "decisionLog",
         "title": "Decision log folder",
-        "description": "Folder in the repository where the agent records each intake's answers and plan, such as docs/intake. Leave empty to keep them in the chat.",
+        "description": "Folder in the repository for the decisions file (decisions.md) and each intake's plan, such as docs/intake, to share them through git. Empty keeps them in the repository's git directory, shared by all its worktrees and never committed.",
         "type": "string",
         "default": "",
         "placeholder": "docs/intake"
@@ -136,6 +150,15 @@
         ]
       },
       {
+        "key": "maxLanes",
+        "title": "Lanes per plan",
+        "description": "The most lanes a plan may have before the conductor must re-plan or get your ok.",
+        "type": "integer",
+        "default": 6,
+        "minimum": 1,
+        "maximum": 20
+      },
+      {
         "key": "maxParallelLanes",
         "title": "Lanes running at once",
         "type": "integer",
@@ -154,7 +177,7 @@
       {
         "key": "reviewerAgent",
         "title": "Agent for reviews",
-        "description": "Agent id for the reviewer. Empty picks a different installed agent than the lanes when there is one.",
+        "description": "Agent id for reviewers, or a comma list such as codex,claude that reviewers take in turn. Empty picks a different installed agent than the lanes when there is one.",
         "type": "string",
         "default": "",
         "placeholder": "codex"
@@ -166,6 +189,14 @@
         "default": 2,
         "minimum": 1,
         "maximum": 5
+      },
+      {
+        "key": "reviewFocus",
+        "title": "Review focus",
+        "description": "One focus per line, such as correctness, security or tests: each gets its own reviewer. Empty runs one general reviewer.",
+        "type": "string",
+        "default": "",
+        "multiline": true
       },
       {
         "key": "planApproval",
@@ -182,6 +213,31 @@
       {
         "key": "prDraft",
         "title": "Open the PR as a draft",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "maxRunMinutes",
+        "title": "Time budget per run (minutes)",
+        "description": "After this the conductor starts no new lanes and heads for the PR gate. 0 means no limit.",
+        "type": "integer",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 1440
+      },
+      {
+        "key": "stallMinutes",
+        "title": "Stall warning after (minutes)",
+        "description": "A run with no progress report for this long is shown as stalled.",
+        "type": "integer",
+        "default": 20,
+        "minimum": 1,
+        "maximum": 240
+      },
+      {
+        "key": "starterKit",
+        "title": "Starter kit for new projects",
+        "description": "Project intakes recommend CI, lint, format, tests, AGENTS.md and .editorconfig for the detected stack.",
         "type": "boolean",
         "default": true
       }

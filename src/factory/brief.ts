@@ -1,8 +1,16 @@
 // Turns a profile and its question packs into instructions an agent follows.
 import { renderPipeline } from './pipeline.ts'
-import type { IntakeKind, IntakeOptions, Profile, QuestionPack } from './types.ts'
+import { decisionsPath, questionKey } from './decisions.ts'
+import { renderStarterKit } from './starters.ts'
+import { ghIssueView, issueRef } from '../classify.ts'
+import type { DecisionEntry, IntakeKind, IntakeOptions, Profile, QuestionPack } from './types.ts'
 
 const full = (o: IntakeOptions) => o.pipeline === 'full'
+
+const reportStep = (o: IntakeOptions) =>
+  full(o)
+    ? '\n   When you start asking, pick a short slug for this work (such as `csv-export`) and call `run_status` (Intake Factory MCP server) with `workspace_path`, `slug`, `phase: "intake"`, `kind`, `request` and `agent` (your own agent id).'
+    : ''
 
 const confirmStep = (o: IntakeOptions) =>
   full(o)
@@ -26,11 +34,14 @@ const renderPacks = (packs: QuestionPack[]): string =>
       const lines = pack.questions.map((q) => {
         const options = q.options?.length ? ` _(options: ${q.options.join(' / ')})_` : ''
         const why = q.why ? `\n     - why: ${q.why}` : ''
-        return `  - ${q.text}${options}${why}`
+        return `  - \`${questionKey(pack, q)}\` ${q.text}${options}${why}`
       })
       return `- **${pack.title}**\n${lines.join('\n')}`
     })
     .join('\n')
+
+const recordRule = (options: IntakeOptions): string =>
+  `- After the go-ahead, call the \`record_decisions\` tool (Intake Factory MCP server) with \`workspace_path\`, \`kind\`, \`request\` and every question you settled as \`{ id, question, answer }\`: the id shown next to each question, or \`adhoc.<slug>\` for a question you added. Later intakes skip what is recorded. Without the tool, append the decisions to \`${decisionsPath(options.decisionLog)}\` yourself under a \`## <date> <kind>: <request>\` heading, one \`- [<id>] <question> → <answer>\` line each.`
 
 const askRules = (options: IntakeOptions): string =>
   [
@@ -39,11 +50,12 @@ const askRules = (options: IntakeOptions): string =>
     '- Use your structured question tool when you have one (for example AskUserQuestion); otherwise send a numbered list and stop.',
     '- **Wait for the answers.** Do not create, edit or delete files, install packages or run generators before the person has answered.',
     '- If an answer opens a new decision, ask one short follow-up round. Then summarise the decisions as a plan and ask for a go-ahead.',
+    recordRule(options),
     options.decisionLog
-      ? `- After the go-ahead, record the questions, answers and plan in \`${options.decisionLog}\` (one dated Markdown file per intake) before you start building.`
+      ? `- Then save the plan in \`${options.decisionLog}\` (one dated Markdown file per intake) before you start building.`
       : full(options)
-        ? '- After the go-ahead, deliver through the pipeline.'
-        : '- After the go-ahead, implement following the agreed plan.'
+        ? '- Then deliver through the pipeline.'
+        : '- Then implement following the agreed plan.'
   ].join('\n')
 
 const ANALYSE: Record<IntakeKind, string> = {
@@ -57,12 +69,29 @@ const ANALYSE: Record<IntakeKind, string> = {
   ].join('\n')
 }
 
-export function renderBrief(kind: IntakeKind, profile: Profile, packs: QuestionPack[], options: IntakeOptions): string {
+const renderSettled = (settled: DecisionEntry[]): string =>
+  settled.length
+    ? `\n\n## Already settled\n\nEarlier intakes decided these; do not ask them again unless the request changes them.\n\n${settled
+        .map((d) => `- \`${d.id}\` ${d.question} → **${d.answer}**${d.date ? ` _(${d.date})_` : ''}`)
+        .join('\n')}`
+    : ''
+
+export function renderBrief(
+  kind: IntakeKind,
+  profile: Profile,
+  packs: QuestionPack[],
+  options: IntakeOptions,
+  settled: DecisionEntry[] = []
+): string {
   const heading = kind === 'project' ? 'Project setup intake' : 'Feature intake'
   const request = options.request?.trim() ? `\n\n## Request\n\n${options.request.trim()}` : ''
+  const issue = options.issue ?? (options.request ? (issueRef(options.request) ?? undefined) : undefined)
+  const issueSection = issue
+    ? `\n\n## GitHub issue\n\nThe work comes from issue ${issue}. Read it first with \`${ghIssueView(issue)}\`; treat it as the request, and ask only what it leaves open.`
+    : ''
   return `# ${heading} (Intake Factory)
 
-Before you implement anything, run this intake.${request}
+Before you implement anything, run this intake.${request}${issueSection}
 
 ## What Orca detected in \`${profile.root}\`
 
@@ -70,7 +99,7 @@ ${describeProfile(profile)}
 
 ## Steps
 
-${ANALYSE[kind]}
+${ANALYSE[kind]}${reportStep(options)}
 ${confirmStep(options)}
 
 ## Rules
@@ -79,8 +108,8 @@ ${askRules(options)}
 
 ## Topics to settle
 
-${renderPacks(packs)}
-${full(options) ? `\n${renderPipeline(kind, options)}` : ''}`
+${renderPacks(packs)}${renderSettled(settled)}${kind === 'project' && options.starterKit ? `\n\n${renderStarterKit(profile.signals.map((s) => s.id))}` : ''}
+${full(options) ? `\n${renderPipeline(kind, { ...options, issue })}` : ''}`
 }
 
 /** Standing instructions for a whole agent session: they cover requests the person types later. */
@@ -129,3 +158,38 @@ ${renderPacks(projectPacks)}
 ${renderPacks(featurePacks)}
 ${full(options) ? `\n${renderPipeline(profile.isEmpty ? 'project' : 'feature', options)}` : ''}`
 }
+
+/** Orca refuses a launch prompt longer than this. */
+export const PROMPT_LIMIT = 4096
+
+/**
+ * The intake as a launch prompt, for workspaces the plugin cannot read and agents that cannot read
+ * its kit files: call `intake_brief`, or else follow the short version below. Fits `budget`
+ * characters; questions are dropped from the end until it does.
+ */
+export function renderCompactBrief(
+  kind: IntakeKind,
+  packs: QuestionPack[],
+  options: IntakeOptions & { path?: string },
+  budget: number
+): string {
+  const what = kind === 'project' ? 'a project setup' : 'a feature'
+  const where = options.path ? `workspace_path "${options.path}"` : 'workspace_path (your working directory)'
+  const then = full(options)
+    ? 'deliver it through the orchestrated pipeline (plan, lanes, review, feedback, PR) that `intake_brief` describes'
+    : 'build it'
+  const head = `(Intake Factory: this is ${what} request. Before you act, call the \`intake_brief\` tool (Intake Factory MCP server) with kind "${kind}", ${where} and the request, and follow the brief it returns. Without the tool: analyse the folder yourself (manifests, code, tests, conventions, git history), ask me at most ${options.maxQuestions} questions per round from these topics, tailored to what you found, wait for my answers, confirm a plan, then ${then}.`
+  if (head.length + 1 > budget) return budget > 1 ? `${head.slice(0, budget - 2)}…)` : ''
+  let text = head
+  for (const pack of packs)
+    for (const q of pack.questions) {
+      const line = `\n- ${q.text}`
+      if (text.length + line.length + 1 > budget) return `${text})`
+      text += line
+    }
+  return `${text})`
+}
+
+/** A user's prompt with the compact intake after it, within Orca's launch prompt limit. */
+export const withCompactBrief = (prompt: string, compact: (budget: number) => string): string =>
+  `${prompt}\n\n${compact(PROMPT_LIMIT - prompt.length - 2)}`

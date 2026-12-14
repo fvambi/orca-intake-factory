@@ -17,7 +17,7 @@ Intake Factory is an [Orca](https://github.com/stablyai/orca) plugin (`execution
 | `npm run format` | `biome check --write .` |
 | `npm run typecheck` | `tsc -p .` (Orca transpiles without checking) |
 | `npm test` | `orca plugin test .`, every test, local only |
-| `npm run test:ci` | `src/factory/*.test.ts` on plain Node through the shim |
+| `npm run test:ci` | The pure tests (`src/factory/*.test.ts` and the `src/*.test.ts` files that skip the harness) on plain Node through the shim |
 | `npm run validate` | `orca plugin validate .` |
 | `npm run types` | `orca plugin types .`, then stages the refreshed `.orca/types` |
 
@@ -31,8 +31,8 @@ CI (`.github/workflows/ci.yml`, Node 22) runs `npm ci`, `lint`, `typecheck` and 
 
 ## Tests
 
-- Pure tests run in CI: they live in `src/factory/` as `*.test.ts` and import only `test` and `assert` from `'orca/testing'`. Put a new pure test there.
-- Tests that need Orca's harness (`mockHost`, `mountWorker`), like `src/worker.test.ts`, live outside `src/factory/` and run only locally through `npm test` (`orca plugin test .`). Run it before you push.
+- Pure tests run in CI: any `src/factory/*.test.ts`, and any `src/*.test.ts` that imports only `test` and `assert` from `'orca/testing'` (not `mockHost`, `mountWorker` or `./test-kit`).
+- Tests that need Orca's harness (`mockHost`, `mountWorker`, `./test-kit`), like `src/worker.test.ts`, run only locally through `npm test` (`orca plugin test .`). Run it before you push.
 
 ## Releasing
 
