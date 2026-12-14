@@ -29,6 +29,7 @@ export function createTracker(orca: OrcaWorkerApi, deps: { settings(): Promise<S
   let server: ServerState = { kind: 'starting' }
   const notified = new Set<string>()
   let timer: ReturnType<typeof setInterval> | null = null
+  let barError: string | null = null
 
   const load = async (): Promise<RunState[]> => {
     if (runs) return runs
@@ -65,7 +66,16 @@ export function createTracker(orca: OrcaWorkerApi, deps: { settings(): Promise<S
 
   const refresh = async () => {
     const bar = statusBarText(await load(), deps.now(), { stalled, server: serverLine(), serverBlocked: server.kind === 'blocked' })
-    await orca.host.call('statusBar.update', { id: 'intake', ...bar }).catch(() => undefined)
+    await orca.host.call('statusBar.update', { id: 'intake', ...bar }).then(
+      () => {
+        barError = null
+      },
+      (error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error)
+        if (message !== barError) orca.log(`status bar update failed: ${message}`)
+        barError = message
+      }
+    )
   }
 
   /**

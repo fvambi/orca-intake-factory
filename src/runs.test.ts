@@ -61,7 +61,7 @@ test('the status bar shows the newest active run, gates and stalls as warnings',
   const lanes = walk([{ phase: 'lanes', lanesTotal: 2, lanesDone: 1 }, 0])
   assert.deepEqual(statusBarText([lanes], T0 + 5 * MIN), {
     text: 'Intake · demo: Lanes 1/2',
-    tooltip: 'Intake Factory runs:\ndemo: Lanes 1/2, 5m old (/w/app)',
+    tooltip: 'Intake Factory: demo in app: Lanes 1/2, 5m old',
     icon: 'activity'
   })
   const gate = applyUpdate(lanes, BASE, { phase: 'pr-gate' }, T0 + MIN)
@@ -76,11 +76,36 @@ test('the status bar shows the newest active run, gates and stalls as warnings',
   assert.deepEqual(stalled, {
     text: 'Intake · demo: stalled',
     tooltip:
-      'Intake Factory runs:\ndemo: Lanes 1/2, 30m old, stalled: run Intake Factory: Resume (/w/app)\nMCP server: listening on 127.0.0.1:47713',
+      'Intake Factory: demo in app: Lanes 1/2, 30m old, stalled: run Intake Factory: Resume the last run here · MCP server: listening on 127.0.0.1:47713',
     icon: 'warning'
   })
   const other = applyUpdate(null, { ...BASE, slug: 'older' }, { phase: 'plan' }, T0 - MIN)
   assert.equal(statusBarText([other, lanes], T0).text, 'Intake · demo: Lanes 1/2 (+1)')
+})
+
+test("the status bar puts stalled and waiting runs first and stays within Orca's length limits", () => {
+  const lanes = walk([{ phase: 'lanes', lanesTotal: 2, lanesDone: 1 }, 0])
+  const waiting = applyUpdate(null, { ...BASE, slug: 'gate' }, { phase: 'plan-gate' }, T0 - 5 * MIN)
+  assert.equal(statusBarText([lanes, waiting], T0).text, 'Intake · gate: waiting for you (+1)')
+  const old = applyUpdate(null, { ...BASE, slug: 'old' }, { phase: 'lanes' }, T0 - 50 * MIN)
+  assert.equal(statusBarText([lanes, waiting, old], T0, { stalled: new Set([old.key]) }).text, 'Intake · old: stalled (+2)')
+  const many = Array.from({ length: 12 }, (_, i) =>
+    applyUpdate(
+      null,
+      {
+        ...BASE,
+        workspacePath: `/Users/someone/orca/workspaces/a-rather-long-project-name/worktree-${i}`,
+        slug: `a-long-feature-slug-${i}`
+      },
+      { phase: 'plan' },
+      T0 - i * MIN
+    )
+  )
+  const bar = statusBarText(many, T0, { server: 'MCP server: listening on 127.0.0.1:47713' })
+  assert.ok(bar.tooltip.length <= 256, `${bar.tooltip.length}`)
+  assert.ok(bar.text.length <= 64, `${bar.text.length}`)
+  assert.match(bar.tooltip, /; \+\d+ more · MCP server: listening on 127\.0\.0\.1:47713$/)
+  assert.equal(bar.text, 'Intake · a-long-feature-slug-0: Plan (+11)')
 })
 
 test('with no active run the status bar is plain, or shows a run that just finished', () => {

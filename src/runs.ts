@@ -152,27 +152,39 @@ export type StatusBar = { text: string; tooltip: string; icon: 'bot' | 'activity
 /** What the status bar shows beyond the runs: stalled run keys and an MCP server problem. */
 export type StatusExtras = { stalled?: ReadonlySet<string>; server?: string | null; serverBlocked?: boolean }
 
+/** Orca's limits for a status bar item; it turns line breaks into spaces. */
+const TEXT_MAX = 64
+const TOOLTIP_MAX = 256
+
+const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`)
+const folderName = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path
+
 export function statusBarText(runs: RunState[], now: number, extras: StatusExtras = {}): StatusBar {
-  const active = runs.filter(isActive).sort((a, b) => b.updatedAt - a.updatedAt)
   const stalled = (r: RunState) => extras.stalled?.has(r.key) ?? false
-  const lines = active.map((r) => {
-    const parts = [`${r.slug}: ${phaseText(r)}`, `${duration(now - r.startedAt)} old`]
-    if (stalled(r)) parts.push('stalled: run Intake Factory: Resume')
-    return `${parts.join(', ')} (${r.workspacePath})`
-  })
-  const footer = extras.server ? [extras.server] : []
+  // What needs the person comes first: a stalled run, then one waiting at a gate, then the newest.
+  const rank = (r: RunState) => (stalled(r) ? 0 : GATES.has(r.phase) ? 1 : 2)
+  const active = runs.filter(isActive).sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt)
+  const footer = extras.server ? ` · ${extras.server}` : ''
   const warn = extras.serverBlocked || active.some((r) => GATES.has(r.phase) || stalled(r))
   if (!active.length) {
     const last = runs.filter((r) => r.phase === 'done' && now - r.updatedAt < RECENT_MS).sort((a, b) => b.updatedAt - a.updatedAt)[0]
-    const tooltip = ['Intake Factory: no active run', ...footer].join('\n')
-    if (last && !extras.serverBlocked) return { text: `Intake · ${last.slug}: done`, tooltip, icon: 'check' }
+    const tooltip = clip(`Intake Factory: no active run${footer}`, TOOLTIP_MAX)
+    if (last && !extras.serverBlocked) return { text: clip(`Intake · ${last.slug}: done`, TEXT_MAX), tooltip, icon: 'check' }
     return { text: 'Intake', tooltip, icon: extras.serverBlocked ? 'warning' : 'bot' }
   }
+  const entries = active.map(
+    (r) =>
+      `${r.slug} in ${folderName(r.workspacePath)}: ${phaseText(r)}, ${duration(now - r.startedAt)} old${stalled(r) ? ', stalled: run Intake Factory: Resume the last run here' : ''}`
+  )
+  let shown = entries.length
+  const tooltipOf = (n: number) =>
+    `Intake Factory: ${entries.slice(0, n).join('; ')}${n < entries.length ? `; +${entries.length - n} more` : ''}${footer}`
+  while (shown > 1 && tooltipOf(shown).length > TOOLTIP_MAX) shown--
   const [lead] = active
   const more = active.length > 1 ? ` (+${active.length - 1})` : ''
   return {
-    text: `Intake · ${lead.slug}: ${stalled(lead) ? 'stalled' : phaseText(lead)}${more}`,
-    tooltip: ['Intake Factory runs:', ...lines, ...footer].join('\n'),
+    text: clip(`Intake · ${lead.slug}: ${stalled(lead) ? 'stalled' : phaseText(lead)}`, TEXT_MAX - more.length) + more,
+    tooltip: clip(tooltipOf(shown), TOOLTIP_MAX),
     icon: warn ? 'warning' : 'activity'
   }
 }
