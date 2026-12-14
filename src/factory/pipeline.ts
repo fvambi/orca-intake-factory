@@ -22,7 +22,7 @@ const plan: Phase = {
   id: 'plan',
   title: 'Plan',
   render: (kind, o) => `1. Create the Run: \`orca orchestration run-create --environment local --objective "<one line>" --json\`. Note its id.
-2. Report it: \`run_status\` with \`phase: "plan"\`, \`run_id\`, \`kind\` and \`request\`. Make the board folder \`.intake-factory/<slug>/\` in your workspace, with the slug you reported at the intake. Add \`.intake-factory/\` to \`.git/info/exclude\` so it is never committed.
+2. Report it: \`run_status\` with \`phase: "plan"\`, \`run_id\`, \`kind\`, \`request\`${o.issue ? ` and \`issue: "${o.issue}"\`` : ' and, when the work comes from a GitHub issue, `issue`'}. Make the board folder \`.intake-factory/<slug>/\` in your workspace, with the slug you reported at the intake. Add \`.intake-factory/\` to \`.git/info/exclude\` so it is never committed.
 3. Write \`plan.md\` there: goal, the intake decisions, architecture, **Contracts** (every interface, type, schema, route, event or config key more than one lane touches, with its exact shape), and a **Lanes** table: id, title, scope, owned paths, depends on, acceptance criteria and the evidence that proves them.
    - Split by ownership: no two lanes may edit the same file. Shared code goes to one owner; the others depend on it.
    - ${kind === 'project' ? `A new project starts with a \`foundation\` lane (${o.starterKit ? 'the scaffold, the starter kit items the person chose: CI, lint and format, tests, AGENTS.md, .editorconfig; and the contracts in code' : 'scaffold, tooling, CI, the contracts in code'}); every other lane depends on it.` : 'Put the contracts that must exist in code first into an early lane the others depend on.'}
@@ -111,6 +111,7 @@ const pr: Phase = {
   title: 'Pull request',
   render: (_kind, o) => `1. Make sure the checks pass on your branch and the board is final. Call \`run_status\` with \`phase: "pr"\`: it returns the run summary.
 2. Write \`.intake-factory/<slug>/pr.md\`: summary, intake decisions, lanes and what each delivered, review rounds and their results, test evidence, known issues, and the run summary at the end.
+   ${o.issue ? `End the body with \`Closes ${o.issue}\`.` : 'When the work comes from a GitHub issue, end the body with `Closes <issue>`.'}
 3. Push and open it: \`git push -u origin HEAD\`, then \`gh pr create ${o.prDraft ? '--draft ' : ''}--title "<title>" --body-file .intake-factory/<slug>/pr.md\`. With no remote or no \`gh\`, tell the person and stop here.
 4. Report the PR link to the person, mark the Run's work done on the board, and call \`run_status\` with \`phase: "done"\`. If the person stops the work instead, report \`phase: "stopped"\`.`
 }

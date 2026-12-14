@@ -76,6 +76,8 @@ export type PipelineOptions = {
   planApproval: boolean
   prApproval: boolean
   prDraft: boolean
+  /** A GitHub issue the work comes from: `#12`, `owner/repo#12` or its URL. */
+  issue?: string
 }
 
 export type IntakeOptions = PipelineOptions & {
@@ -84,8 +86,6 @@ export type IntakeOptions = PipelineOptions & {
   decisionLog: string
   /** The person's request, when known, so the brief can quote it. */
   request?: string
-  /** A GitHub issue the work comes from: `#12`, `owner/repo#12` or its URL. */
-  issue?: string
   /** Decisions recorded by earlier intakes; their questions are not asked again. */
   decisions?: DecisionLog
 }

@@ -30,7 +30,7 @@ Skip the intake when the person says so ("skip the questions", [no-intake]), and
 export type IntakeToolDeps = {
   settings(): Promise<Settings>
   /** The brief for the workspace that holds `path`, or an error when Orca knows no such workspace. */
-  brief(kind: IntakeKind, path: string, request: string | undefined, s: Settings): Promise<string>
+  brief(kind: IntakeKind, path: string, input: { request?: string; issue?: string }, s: Settings): Promise<string>
   /** Appends to the workspace's decisions file; returns where, or the Markdown to append when it cannot write. */
   recordDecisions(input: { path: string; kind: IntakeKind; request?: string; decisions: Decision[] }, s: Settings): Promise<string>
   /** Applies a conductor's progress report; returns the text to show it. */
@@ -88,12 +88,14 @@ export function intakeTools(deps: IntakeToolDeps): McpTool[] {
         properties: {
           kind: { type: 'string', enum: ['project', 'feature'], description: 'project: setting up or restructuring a project. feature: building something new in it.' },
           workspace_path: { type: 'string', description: 'Absolute path of your workspace (your working directory).' },
-          request: { type: 'string', description: "The person's request, in their words." }
+          request: { type: 'string', description: "The person's request, in their words." },
+          issue: { type: 'string', description: 'The GitHub issue the work comes from, if any: #123, owner/repo#123 or its URL.' }
         },
         required: ['kind', 'workspace_path']
       },
       async call(args) {
-        return deps.brief(intakeKind(args.kind), text(args.workspace_path, 'workspace_path'), optional(args.request), await deps.settings())
+        const input = { request: optional(args.request), issue: optional(args.issue) }
+        return deps.brief(intakeKind(args.kind), text(args.workspace_path, 'workspace_path'), input, await deps.settings())
       }
     },
     {

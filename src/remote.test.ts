@@ -62,7 +62,7 @@ test('the interview commands work in an SSH workspace, with the prompt only', as
   assert.equal(await worker.command('intake.feature'), 'Started codex with the feature intake in app.')
   const [project, feature] = worker.host.callsOf('agent.launch') as { prompt: string }[]
   assert.match(project.prompt, /^Run the project setup intake for this workspace\.\n\n\(Intake Factory: this is a project setup request\. Before you act, call the `intake_brief` tool/)
-  assert.match(feature.prompt, /^Ask me which feature I want to build\.\n\n\(Intake Factory: this is a feature request\./)
+  assert.match(feature.prompt, /^Ask me which feature I want to build; I may name a GitHub issue number or URL\.\n\n\(Intake Factory: this is a feature request\./)
   assert.ok(project.prompt.length <= 4096 && feature.prompt.length <= 4096)
   await worker.deactivate()
 })

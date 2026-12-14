@@ -2,6 +2,7 @@
 import { renderPipeline } from './pipeline.ts'
 import { decisionsPath, questionKey } from './decisions.ts'
 import { renderStarterKit } from './starters.ts'
+import { ghIssueView, issueRef } from '../classify.ts'
 import type { DecisionEntry, IntakeKind, IntakeOptions, Profile, QuestionPack } from './types.ts'
 
 const full = (o: IntakeOptions) => o.pipeline === 'full'
@@ -78,9 +79,13 @@ const renderSettled = (settled: DecisionEntry[]): string =>
 export function renderBrief(kind: IntakeKind, profile: Profile, packs: QuestionPack[], options: IntakeOptions, settled: DecisionEntry[] = []): string {
   const heading = kind === 'project' ? 'Project setup intake' : 'Feature intake'
   const request = options.request?.trim() ? `\n\n## Request\n\n${options.request.trim()}` : ''
+  const issue = options.issue ?? (options.request ? issueRef(options.request) ?? undefined : undefined)
+  const issueSection = issue
+    ? `\n\n## GitHub issue\n\nThe work comes from issue ${issue}. Read it first with \`${ghIssueView(issue)}\`; treat it as the request, and ask only what it leaves open.`
+    : ''
   return `# ${heading} (Intake Factory)
 
-Before you implement anything, run this intake.${request}
+Before you implement anything, run this intake.${request}${issueSection}
 
 ## What Orca detected in \`${profile.root}\`
 
@@ -98,7 +103,7 @@ ${askRules(options)}
 ## Topics to settle
 
 ${renderPacks(packs)}${renderSettled(settled)}${kind === 'project' && options.starterKit ? `\n\n${renderStarterKit(profile.signals.map((s) => s.id))}` : ''}
-${full(options) ? `\n${renderPipeline(kind, options)}` : ''}`
+${full(options) ? `\n${renderPipeline(kind, { ...options, issue })}` : ''}`
 }
 
 /** Standing instructions for a whole agent session: they cover requests the person types later. */

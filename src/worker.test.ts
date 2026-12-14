@@ -226,7 +226,7 @@ test('splitPrompt reads shell-quoted prompts and leaves other commands alone', (
 })
 
 test('the MCP server answers initialize with the protocol and lists its tools', async () => {
-  const tools = intakeTools({ settings: async () => DEFAULTS, roles: createRoleRegistry(), brief: async (kind, path) => `${kind} brief for ${path}`, recordDecisions: async () => 'recorded', runStatus: async () => 'ok', resumeBrief: async () => 'resume' })
+  const tools = intakeTools({ settings: async () => DEFAULTS, roles: createRoleRegistry(), brief: async (kind, path, input) => `${kind} brief for ${path}${input.issue ? ` (${input.issue})` : ''}`, recordDecisions: async () => 'recorded', runStatus: async () => 'ok', resumeBrief: async () => 'resume' })
   const options = { port: 0, name: 'intake-factory', version: '0.1.0', instructions: async () => mcpInstructions(DEFAULTS), tools, log: () => {} }
   const init = (await handleRpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }, options)) as {
     result: { protocolVersion: string; instructions: string; capabilities: unknown }

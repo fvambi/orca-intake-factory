@@ -11,7 +11,7 @@ import { decisionsPath, formatDecisions, parseDecisions } from './factory/decisi
 import { appendDecisions, isLocal, placeOf, type Place, type Workspace } from './places.ts'
 import { createRoleRegistry, ROLE_HEADING } from './factory/roles.ts'
 import { parseTag } from './factory/tags.ts'
-import { classifyPrompt, OPT_OUT } from './classify.ts'
+import { classifyPrompt, issueRef, OPT_OUT } from './classify.ts'
 import { readSnapshot, unknownSnapshot } from './snapshot.ts'
 import { insertAfterExecutable, shellQuote, splitPrompt, withPrompt } from './command.ts'
 import { DEFAULTS, VERSION, type Settings } from './settings.ts'
@@ -102,7 +102,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   const snapshotAt = (root: string | null) => (root ? readSnapshot(root) : unknownSnapshot())
 
   /** Brief options with the decisions earlier intakes recorded in the folder. */
-  const briefOptions = (snapshot: Snapshot, s: Settings, extra: Pick<IntakeOptions, 'request'> = {}): IntakeOptions => ({
+  const briefOptions = (snapshot: Snapshot, s: Settings, extra: Pick<IntakeOptions, 'request' | 'issue'> = {}): IntakeOptions => ({
     ...s,
     ...extra,
     decisions: parseDecisions(snapshot.read(decisionsPath(s.decisionLog)))
@@ -120,7 +120,7 @@ export default function activate(orca: OrcaWorkerApi): void {
    * files, because Orca caps a launch prompt at 4096 characters. One folder per workspace,
    * rewritten on every use, so it never goes stale or piles up.
    */
-  const writeKit = (w: Workspace, s: Settings): Kit => {
+  const writeKit = (w: Workspace, s: Settings, feature: Pick<IntakeOptions, 'issue'> = {}): Kit => {
     const snapshot = readSnapshot(w.path)
     const factory = factoryFor(snapshot, s)
     const profile = factory.profile(snapshot)
@@ -128,7 +128,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const kit: Kit = { protocol: join(dir, 'protocol.md'), project: join(dir, 'project-intake.md'), feature: join(dir, 'feature-intake.md') }
     writeFileSync(kit.protocol, renderSessionProtocol(profile, factory.packsFor('project', profile, s), factory.packsFor('feature', profile, s), s), 'utf8')
     writeFileSync(kit.project, factory.build('project', snapshot, briefOptions(snapshot, s)).markdown, 'utf8')
-    writeFileSync(kit.feature, factory.build('feature', snapshot, briefOptions(snapshot, s)).markdown, 'utf8')
+    writeFileSync(kit.feature, factory.build('feature', snapshot, briefOptions(snapshot, s, feature)).markdown, 'utf8')
     return kit
   }
 
@@ -202,15 +202,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     return rewritten === null ? next(event) : next({ ...event, prompt: rewritten })
   })
 
-  const launchIntake = (kind: IntakeKind) => async () => {
+  const launchIntake = (kind: IntakeKind) => async (args: unknown) => {
     const s = await loadSettings()
+    const asked = (args as { issue?: unknown } | null)?.issue
+    const issue = typeof asked === 'string' && asked.trim() ? issueRef(asked) : null
+    if (asked !== undefined && !issue) return `Not a GitHub issue: ${String(asked)}. Use #123, owner/repo#123 or the issue's URL.`
     const context = await orca.host.call('workspace.readContext', {})
     if (!context?.workspaceId) return 'Open a workspace first: the intake runs in the focused one.'
     const workspace = await findWorkspace(context.workspaceId)
-    const ask = 'Ask me which feature I want to build.'
+    const ask = issue ? `Build the feature from GitHub issue ${issue}.` : 'Ask me which feature I want to build; I may name a GitHub issue number or URL.'
     let prompt: string
     if (isLocal(workspace)) {
-      const file = writeKit(workspace, s)[kind]
+      const file = writeKit(workspace, s, { issue: issue ?? undefined })[kind]
       prompt =
         kind === 'feature'
           ? `${ask} Then run the feature intake in ${file} for it and follow that file to the end.`
@@ -245,11 +248,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   const tools = intakeTools({
     settings: loadSettings,
     roles,
-    async brief(kind, path, request, s) {
+    async brief(kind, path, input, s) {
       const place = await placeAt(path)
       orca.log(`intake_brief ${kind} for ${path}: ${place.root ?? 'not inspected'}`)
       const snapshot = snapshotAt(place.root)
-      return factoryFor(snapshot, s).build(kind, snapshot, briefOptions(snapshot, s, { request })).markdown
+      return factoryFor(snapshot, s).build(kind, snapshot, briefOptions(snapshot, s, input)).markdown
     },
     async recordDecisions({ path, kind, request, decisions }, s) {
       const place = await placeAt(path)
