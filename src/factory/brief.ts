@@ -146,3 +146,31 @@ ${renderPacks(projectPacks)}
 ${renderPacks(featurePacks)}
 ${full(options) ? `\n${renderPipeline(profile.isEmpty ? 'project' : 'feature', options)}` : ''}`
 }
+
+/** Orca refuses a launch prompt longer than this. */
+export const PROMPT_LIMIT = 4096
+
+/**
+ * The intake as a launch prompt, for workspaces the plugin cannot read and agents that cannot read
+ * its kit files: call `intake_brief`, or else follow the short version below. Fits `budget`
+ * characters; questions are dropped from the end until it does.
+ */
+export function renderCompactBrief(kind: IntakeKind, packs: QuestionPack[], options: IntakeOptions & { path?: string }, budget: number): string {
+  const what = kind === 'project' ? 'a project setup' : 'a feature'
+  const where = options.path ? `workspace_path "${options.path}"` : 'workspace_path (your working directory)'
+  const then = full(options) ? 'deliver it through the orchestrated pipeline (plan, lanes, review, feedback, PR) that `intake_brief` describes' : 'build it'
+  const head = `(Intake Factory: this is ${what} request. Before you act, call the \`intake_brief\` tool (Intake Factory MCP server) with kind "${kind}", ${where} and the request, and follow the brief it returns. Without the tool: analyse the folder yourself (manifests, code, tests, conventions, git history), ask me at most ${options.maxQuestions} questions per round from these topics, tailored to what you found, wait for my answers, confirm a plan, then ${then}.`
+  if (head.length + 1 > budget) return budget > 1 ? `${head.slice(0, budget - 2)}…)` : ''
+  let text = head
+  for (const pack of packs)
+    for (const q of pack.questions) {
+      const line = `\n- ${q.text}`
+      if (text.length + line.length + 1 > budget) return `${text})`
+      text += line
+    }
+  return `${text})`
+}
+
+/** A user's prompt with the compact intake after it, within Orca's launch prompt limit. */
+export const withCompactBrief = (prompt: string, compact: (budget: number) => string): string =>
+  `${prompt}\n\n${compact(PROMPT_LIMIT - prompt.length - 2)}`

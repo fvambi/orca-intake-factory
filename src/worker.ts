@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createIntakeFactory, packFromLines, packsFromRepoConfig, type IntakeFactory } from './factory/factory.ts'
-import { renderSessionProtocol } from './factory/brief.ts'
+import { renderCompactBrief, renderSessionProtocol, withCompactBrief } from './factory/brief.ts'
 import type { IntakeKind, IntakeOptions, Snapshot } from './factory/types.ts'
 import { decisionsPath, formatDecisions, parseDecisions } from './factory/decisions.ts'
 import { appendDecisions, isLocal, placeOf, type Place, type Workspace } from './places.ts'
@@ -100,7 +100,6 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   const snapshotAt = (root: string | null) => (root ? readSnapshot(root) : unknownSnapshot())
-  const snapshotOf = (w: Workspace | null) => snapshotAt(isLocal(w) ? w.path : null)
 
   /** Brief options with the decisions earlier intakes recorded in the folder. */
   const briefOptions = (snapshot: Snapshot, s: Settings, extra: Pick<IntakeOptions, 'request'> = {}): IntakeOptions => ({
@@ -109,10 +108,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     decisions: parseDecisions(snapshot.read(decisionsPath(s.decisionLog)))
   })
 
-  /** The full brief, inline: for remote workspaces, whose agents cannot read files on this machine. */
-  const inlineBrief = (kind: IntakeKind, w: Workspace | null, s: Settings, request?: string) => {
-    const snapshot = snapshotOf(w)
-    return factoryFor(snapshot, s).build(kind, snapshot, briefOptions(snapshot, s, { request })).markdown
+  /** The intake for agents that cannot read this machine's files: a call to `intake_brief`, plus a short fallback. */
+  const compactBrief = (kind: IntakeKind, w: Workspace | null, s: Settings) => (budget: number) => {
+    const snapshot = unknownSnapshot()
+    const factory = factoryFor(snapshot, s)
+    return renderCompactBrief(kind, factory.packsFor(kind, factory.profile(snapshot)), { ...s, path: w?.path }, budget)
   }
 
   /**
@@ -162,7 +162,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       return `${prompt}\n\n(${MARKER}: this is a ${kind === 'project' ? 'project setup' : 'feature'} request. Run the ${kind} intake from your instructions: analyse, ask, wait for answers, then ${then}.)`
     }
     if (isLocal(workspace)) return `${prompt}\n\n${pointer(kind, writeKit(workspace, s)[kind], s)}`
-    return `${inlineBrief(kind, workspace, s, prompt)}\n---\nStart with step 1 now.`
+    return withCompactBrief(prompt, compactBrief(kind, workspace, s))
   }
 
   orca.hooks.on('agent.launch.before', async (event, next) => {
@@ -207,12 +207,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     const context = await orca.host.call('workspace.readContext', {})
     if (!context?.workspaceId) return 'Open a workspace first: the intake runs in the focused one.'
     const workspace = await findWorkspace(context.workspaceId)
-    if (!isLocal(workspace)) return 'The interview commands need a workspace on this machine; on remote workspaces, describe the work in a new agent tab instead.'
-    const file = writeKit(workspace, s)[kind]
-    const prompt =
-      kind === 'feature'
-        ? `Ask me which feature I want to build. Then run the feature intake in ${file} for it and follow that file to the end.`
-        : `Run the project setup intake in ${file} for this workspace and follow that file to the end.`
+    const ask = 'Ask me which feature I want to build.'
+    let prompt: string
+    if (isLocal(workspace)) {
+      const file = writeKit(workspace, s)[kind]
+      prompt =
+        kind === 'feature'
+          ? `${ask} Then run the feature intake in ${file} for it and follow that file to the end.`
+          : `Run the project setup intake in ${file} for this workspace and follow that file to the end.`
+    } else {
+      prompt = withCompactBrief(kind === 'feature' ? ask : 'Run the project setup intake for this workspace.', compactBrief(kind, workspace, s))
+    }
     await orca.host.call('agent.launch', { workspaceId: context.workspaceId, agent: s.defaultAgent, prompt })
     return `Started ${s.defaultAgent} with the ${kind} intake in ${context.displayName}.`
   }

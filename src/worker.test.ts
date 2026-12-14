@@ -128,14 +128,6 @@ test('a terminal the worker never saw launch is found through the focused worksp
   await worker.deactivate()
 })
 
-test('a prompt whose workspace is unknown or remote gets the brief inline', async () => {
-  const worker = await mount(folder({}))
-  const text = await rewritten(await worker.hooks.fire('agent.prompt.before', prompt('Add a health check endpoint', 't8')))
-  assert.match(text, /^# Feature intake \(Intake Factory\)/)
-  assert.match(text, /## Request\n\nAdd a health check endpoint/)
-  await worker.deactivate()
-})
-
 const LANE_SPEC = '[intake-factory role=lane run=run_7 lane=api board="/repo x/.intake-factory/invites/board.md"]\nBuild the invites API.'
 
 test('a tagged dispatch gets its role protocol once, with the board path', async () => {
