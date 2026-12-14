@@ -38,6 +38,36 @@ test('detectors turn manifests into signals that pick stack packs', () => {
   )
 })
 
+test('an Orca plugin without package.json is an existing TypeScript codebase', () => {
+  const factory = createIntakeFactory()
+  const files = { 'orca-plugin.json': '{}', 'tsconfig.json': '{}', 'src/index.ts': '' }
+  const profile = factory.profile(snap(files, ['src/']))
+  assert.equal(profile.isEmpty, false)
+  assert.deepEqual(profile.signals.map((s) => s.id).sort(), ['orca-plugin', 'typescript'])
+  assert.deepEqual(
+    factory.packsFor('project', profile).map((p) => p.id),
+    ['project.base', 'project.existing']
+  )
+  const brief = factory.build('project', snap(files, ['src/']), {
+    ...DEFAULT_PIPELINE,
+    maxQuestions: 5,
+    featureMode: 'always',
+    decisionLog: ''
+  })
+  assert.equal(/new, empty project/.test(brief.markdown), false)
+  assert.match(brief.markdown, /Taking over an existing codebase/)
+  assert.match(brief.markdown, /What state is the code in/)
+})
+
+test('tsconfig.json alone yields typescript, and with package.json yields it once', () => {
+  const factory = createIntakeFactory()
+  const ids = (files: Record<string, string>) => factory.profile(snap(files)).signals.map((s) => s.id)
+  assert.deepEqual(ids({ 'tsconfig.json': '{}' }), ['typescript'])
+  const pkg = JSON.stringify({ devDependencies: { typescript: '5' } })
+  assert.deepEqual(ids({ 'package.json': pkg, 'tsconfig.json': '{}' }), ['node', 'typescript'])
+  assert.deepEqual(ids({ 'package.json': '{}', 'tsconfig.json': '{}' }), ['node', 'typescript'])
+})
+
 test('registering a pack or detector with a known id replaces it', () => {
   const factory = createIntakeFactory()
     .registerDetector({ id: 'infra', detect: () => [{ id: 'k8s', label: 'Kubernetes', category: 'infra' }] })

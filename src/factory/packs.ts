@@ -36,7 +36,7 @@ const projectExisting: QuestionPack = {
   title: 'Taking over an existing codebase',
   kinds: ['project'],
   order: 10,
-  when: ['node', 'php', 'python', 'rust', 'go', 'ruby', 'jvm', 'swift', 'dotnet', 'flutter'],
+  when: ['node', 'typescript', 'orca-plugin', 'php', 'python', 'rust', 'go', 'ruby', 'jvm', 'swift', 'dotnet', 'flutter'],
   questions: [
     { id: 'state', text: 'What state is the code in, and what should change first: run it, fix it, modernise it, or extend it?' },
     { id: 'keep', text: 'Which parts of the current setup must stay as they are (stack versions, tooling, layout)?' }

@@ -104,6 +104,12 @@ const simple = (id: string, label: string, files: string[], category: Signal['ca
   detect: (s) => (has(s, ...files) ? [sig(id, label, category)] : [])
 })
 
+// A TypeScript repo without package.json (e.g. an Orca plugin). With package.json the node detector reports it.
+const typescript: Detector = {
+  id: 'typescript',
+  detect: (s) => (has(s, 'tsconfig.json') && json(s, 'package.json') === null ? [sig('typescript', 'TypeScript', 'language')] : [])
+}
+
 const infra: Detector = {
   id: 'infra',
   detect(s) {
@@ -123,6 +129,8 @@ export const builtinDetectors: Detector[] = [
   node,
   php,
   python,
+  typescript,
+  simple('orca-plugin', 'Orca plugin', ['orca-plugin.json'], 'framework'),
   simple('rust', 'Rust', ['Cargo.toml']),
   simple('go', 'Go', ['go.mod']),
   simple('ruby', 'Ruby', ['Gemfile']),
