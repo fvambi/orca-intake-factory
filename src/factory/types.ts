@@ -33,12 +33,15 @@ export type Profile = {
 }
 
 export type Question = {
+  /** Unique within its pack; an id with a dot (`starter.ci`) is already global, see `questionKey`. */
   id: string
   text: string
   /** Why the answer matters; shown to the agent so it can explain the question. */
   why?: string
   /** Choices the agent may offer; it should still accept a free answer. */
   options?: string[]
+  /** Belongs to one request (its scope, its users): a recorded answer never settles it for later intakes. */
+  perRequest?: boolean
 }
 
 export type QuestionPack = {
@@ -57,11 +60,19 @@ export type QuestionPack = {
 export type PipelineOptions = {
   /** `full` delivers every approved intake through plan, lanes, review, feedback and PR. */
   pipeline: 'full' | 'off'
+  /** The most lanes one plan may have. */
+  maxLanes: number
   maxParallelLanes: number
   /** Agent ids for workers; empty means the conductor's own agent. */
   laneAgent: string
   reviewerAgent: string
   maxReviewRounds: number
+  /** One reviewer focus per line; empty means one general reviewer. */
+  reviewFocus: string
+  /** 0 means no limit. */
+  maxRunMinutes: number
+  /** Project plans set up CI, lint, tests and agent docs in the foundation lane. */
+  starterKit: boolean
   planApproval: boolean
   prApproval: boolean
   prDraft: boolean
@@ -73,7 +84,13 @@ export type IntakeOptions = PipelineOptions & {
   decisionLog: string
   /** The person's request, when known, so the brief can quote it. */
   request?: string
+  /** A GitHub issue the work comes from: `#12`, `owner/repo#12` or its URL. */
+  issue?: string
+  /** Decisions recorded by earlier intakes; their questions are not asked again. */
+  decisions?: DecisionLog
 }
+
+export type DecisionLog = ReadonlyMap<string, { id: string; question: string; answer: string; date: string; source: string }>
 
 /** Who a worker is, as the conductor writes it at the top of a task spec. */
 export type RoleTag = {
@@ -81,6 +98,8 @@ export type RoleTag = {
   run: string
   board: string
   lane?: string
+  /** A reviewer's focus, such as `security`. */
+  focus?: string
 }
 
 /** A worker role the conductor can dispatch. The prompt hook appends its protocol to the spec. */

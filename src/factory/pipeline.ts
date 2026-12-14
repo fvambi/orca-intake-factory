@@ -5,10 +5,14 @@ import type { IntakeKind, Phase, PipelineOptions } from './types.ts'
 
 export const DEFAULT_PIPELINE: PipelineOptions = {
   pipeline: 'full',
+  maxLanes: 6,
   maxParallelLanes: 4,
   laneAgent: '',
   reviewerAgent: '',
   maxReviewRounds: 2,
+  reviewFocus: '',
+  maxRunMinutes: 0,
+  starterKit: true,
   planApproval: true,
   prApproval: true,
   prDraft: true

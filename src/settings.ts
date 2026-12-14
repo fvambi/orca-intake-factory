@@ -2,12 +2,15 @@
 import { DEFAULT_PIPELINE } from './factory/pipeline.ts'
 import type { IntakeOptions } from './factory/types.ts'
 
-export type Settings = IntakeOptions & {
+export const VERSION = '0.2.0'
+
+export type Settings = Omit<IntakeOptions, 'request' | 'issue' | 'decisions'> & {
   enabled: boolean
   injectSessionProtocol: boolean
   defaultAgent: string
   customProjectQuestions: string
   customFeatureQuestions: string
+  stallMinutes: number
 }
 
 export const DEFAULTS: Settings = {
@@ -19,5 +22,6 @@ export const DEFAULTS: Settings = {
   defaultAgent: 'claude',
   customProjectQuestions: '',
   customFeatureQuestions: '',
+  stallMinutes: 20,
   ...DEFAULT_PIPELINE
 }
