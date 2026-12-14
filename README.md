@@ -136,11 +136,11 @@ npm run lint                     # Biome lint and format check; npm run format f
 npm run typecheck                # tsc (Orca transpiles without checking)
 npm test                         # orca plugin test .: factory, classifier, hook, command-line and MCP tests
 npm run validate                 # orca plugin validate .
-npm run types                    # refresh the committed Orca typings in .orca/types
+npm run types                    # refresh and stage the committed Orca typings in .orca/types
 orca plugin dev watch .          # load into Orca; needs your approval of the access it asks for
 ```
 
-CI runs `lint`, `typecheck` and `npm run test:ci` on every push and pull request. `test:ci` runs the factory tests on plain Node through a small `orca/testing` shim in `scripts/ci/`. The worker tests (`src/worker.test.ts`) need Orca's test harness, so they run only locally with `npm test`: run it before you push.
+CI runs `lint`, `typecheck` and `npm run test:ci` on every push and pull request. `test:ci` runs the pure tests in `src/factory/*.test.ts` on plain Node through a small `orca/testing` shim in `scripts/ci/`. Tests that need Orca's test harness, such as the worker tests in `src/worker.test.ts`, live outside `src/factory/` and run only locally with `npm test`: run it before you push.
 
 Agent instructions, the code style and the release steps are in [AGENTS.md](AGENTS.md).
 
