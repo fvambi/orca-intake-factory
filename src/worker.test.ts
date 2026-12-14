@@ -234,7 +234,7 @@ test('splitPrompt reads shell-quoted prompts and leaves other commands alone', (
 })
 
 test('the MCP server answers initialize with the protocol and lists its tools', async () => {
-  const tools = intakeTools({ settings: async () => DEFAULTS, roles: createRoleRegistry(), brief: async (kind, path) => `${kind} brief for ${path}`, recordDecisions: async () => 'recorded', runStatus: async () => 'ok' })
+  const tools = intakeTools({ settings: async () => DEFAULTS, roles: createRoleRegistry(), brief: async (kind, path) => `${kind} brief for ${path}`, recordDecisions: async () => 'recorded', runStatus: async () => 'ok', resumeBrief: async () => 'resume' })
   const options = { port: 0, name: 'intake-factory', version: '0.1.0', instructions: async () => mcpInstructions(DEFAULTS), tools, log: () => {} }
   const init = (await handleRpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }, options)) as {
     result: { protocolVersion: string; instructions: string; capabilities: unknown }
@@ -245,7 +245,7 @@ test('the MCP server answers initialize with the protocol and lists its tools', 
   assert.match(init.result.instructions, /call `role_protocol` with the tag's values/)
   assert.equal(await handleRpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, options), null)
   const list = (await handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, options)) as { result: { tools: { name: string }[] } }
-  assert.deepEqual(list.result.tools.map((t) => t.name), ['intake_brief', 'record_decisions', 'run_status', 'role_protocol'])
+  assert.deepEqual(list.result.tools.map((t) => t.name), ['intake_brief', 'record_decisions', 'run_status', 'resume_brief', 'role_protocol'])
   const call = (await handleRpc(
     { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'intake_brief', arguments: { kind: 'feature', workspace_path: '/w' } } },
     options

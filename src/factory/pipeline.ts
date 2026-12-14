@@ -79,11 +79,17 @@ const pr: Phase = {
 
 export const builtinPhases: Phase[] = [plan, lanes, review, feedback, pr]
 
-export function renderPipeline(kind: IntakeKind, options: PipelineOptions, phases: Phase[] = builtinPhases): string {
-  const body = phases.map((p, i) => `### Phase ${i + 1}: ${p.title}\n\n${p.render(kind, options)}`).join('\n\n')
+/** `from` names the phase to start at, for a resumed run; earlier phases are left out. */
+export function renderPipeline(kind: IntakeKind, options: PipelineOptions, from?: string, phases: Phase[] = builtinPhases): string {
+  const start = Math.max(0, phases.findIndex((p) => p.id === from))
+  const body = phases
+    .map((p, i) => `### Phase ${i + 1}: ${p.title}\n\n${p.render(kind, options)}`)
+    .slice(start)
+    .join('\n\n')
+  const intro = start ? `Continue the delivery from phase ${start + 1}.` : 'After the person approves the intake, deliver it through these phases.'
   return `## Delivery pipeline: you are the conductor
 
-After the person approves the intake, deliver it through these phases. You coordinate and talk to the person; lane workers write the code, each in its own worktree, and a reviewer checks the result. Use the \`orca\` CLI (the orchestration skill has the details); pass \`--environment local\` to \`run-create\`, \`task-create\`, \`task-list\` and \`worker-start\`. Write every spec and message body to a file and pass it with \`--spec-file\` or \`--body-file\`.
+${intro} You coordinate and talk to the person; lane workers write the code, each in its own worktree, and a reviewer checks the result. Use the \`orca\` CLI (the orchestration skill has the details); pass \`--environment local\` to \`run-create\`, \`task-create\`, \`task-list\` and \`worker-start\`. Write every spec and message body to a file and pass it with \`--spec-file\` or \`--body-file\`.
 
 Report progress with the \`run_status\` tool (Intake Factory MCP server) at every phase change, after each lane merge and at each gate. Always pass \`workspace_path\`, \`slug\` and \`agent\` (your own agent id, such as \`claude\` or \`codex\`), so the person sees where the run is and can resume it after a crash. Follow any budget warning it returns.
 

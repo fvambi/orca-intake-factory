@@ -35,6 +35,8 @@ export type IntakeToolDeps = {
   recordDecisions(input: { path: string; kind: IntakeKind; request?: string; decisions: Decision[] }, s: Settings): Promise<string>
   /** Applies a conductor's progress report; returns the text to show it. */
   runStatus(path: string, slug: string, update: RunUpdate): Promise<string>
+  /** The resume brief for a recorded run. */
+  resumeBrief(path: string, slug: string): Promise<string>
   roles: RoleRegistry
 }
 
@@ -152,6 +154,22 @@ export function intakeTools(deps: IntakeToolDeps): McpTool[] {
         const slug = text(args.slug, 'slug')
         if (!SLUG.test(slug)) throw new Error('slug must be letters, digits, - or _ (at most 64)')
         return deps.runStatus(text(args.workspace_path, 'workspace_path'), slug, parseRunUpdate(args))
+      }
+    },
+    {
+      name: 'resume_brief',
+      description:
+        "Returns how to take over an Intake Factory run whose conductor stopped: where the run stood, how to rebuild the picture from the board and Orca, and the pipeline from the current phase on.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          workspace_path: { type: 'string', description: 'Absolute path of the workspace the run is in.' },
+          slug: { type: 'string', description: "The run's slug." }
+        },
+        required: ['workspace_path', 'slug']
+      },
+      async call(args) {
+        return deps.resumeBrief(text(args.workspace_path, 'workspace_path'), text(args.slug, 'slug'))
       }
     },
     {
