@@ -171,6 +171,17 @@ test('untagged dispatches, opt-outs, plain questions and conductor briefs pass u
   await worker.deactivate()
 })
 
+test('the interview commands launch a prompt the launch hook leaves alone', async () => {
+  const worker = await mount(folder({}))
+  await worker.command('intake.feature', { issue: '#12' })
+  await worker.command('intake.project')
+  for (const { prompt: text } of worker.host.callsOf('agent.launch') as { prompt: string }[]) {
+    const p = prompt(text)
+    assert.deepEqual(await worker.hooks.fire('agent.prompt.before', p), { kind: 'continue', event: p })
+  }
+  await worker.deactivate()
+})
+
 test('repo and settings questions join the brief', async () => {
   const repoConfig = JSON.stringify({
     packs: [{ id: 'acme', title: 'Acme rules', kinds: ['feature'], questions: ['Which Jira epic is this under?'] }]

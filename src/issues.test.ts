@@ -61,7 +61,7 @@ test('intake_brief takes an issue, and intake.feature starts from one', async ()
   )
   const [launched] = worker.host.callsOf('agent.launch') as { prompt: string }[]
   const match =
-    /^Build the feature from GitHub issue https:\/\/github\.com\/acme\/api\/issues\/9\. Then run the feature intake in (\S+\.md) for it and follow that file to the end\.$/.exec(
+    /^Intake Factory: Build the feature from GitHub issue https:\/\/github\.com\/acme\/api\/issues\/9\. Then run the feature intake in (\S+\.md) for it and follow that file to the end\.$/.exec(
       launched.prompt
     )
   assert.ok(match, launched.prompt)

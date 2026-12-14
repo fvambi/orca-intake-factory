@@ -228,8 +228,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       const file = writeKit(workspace, s, { issue: issue ?? undefined })[kind]
       prompt =
         kind === 'feature'
-          ? `${ask} Then run the feature intake in ${file} for it and follow that file to the end.`
-          : `Run the project setup intake in ${file} for this workspace and follow that file to the end.`
+          ? `${MARKER}: ${ask} Then run the feature intake in ${file} for it and follow that file to the end.`
+          : `${MARKER}: run the project setup intake in ${file} for this workspace and follow that file to the end.`
     } else {
       prompt = withCompactBrief(
         kind === 'feature' ? ask : 'Run the project setup intake for this workspace.',

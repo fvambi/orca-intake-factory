@@ -45,7 +45,11 @@ test('decisions a 0.2 preview wrote into the worktree are still settled', async 
   const path = folder({ 'go.mod': 'module x' })
   mkdirSync(join(path, '.git'), { recursive: true })
   mkdirSync(join(path, '.intake-factory'), { recursive: true })
-  writeFileSync(join(path, '.intake-factory', 'decisions.md'), '## 2026-12-01 feature\n\n- [stack.api.contract] API style? → gRPC\n', 'utf8')
+  writeFileSync(
+    join(path, '.intake-factory', 'decisions.md'),
+    '## 2026-12-01 feature\n\n- [stack.api.contract] API style? → gRPC\n',
+    'utf8'
+  )
   const worker = await mount(path)
   assert.match(
     await call(worker, 'intake_brief', { kind: 'feature', workspace_path: path }),
