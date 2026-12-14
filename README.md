@@ -41,7 +41,7 @@ Orca's chats and orchestration workers are "structured" sessions that plugin hoo
 workspace ──► Snapshot ──► Detectors ──► Profile (signals) ──► Question packs ──► Brief (+ pipeline)
 ```
 
-- **Detectors** (`detectors.ts`) turn top-level files into signals: Node, TypeScript, React, Next.js, Laravel, Pest, Python, Django, Go, Rust, Docker, monorepo and more.
+- **Detectors** (`detectors.ts`) turn top-level files into signals: Node, TypeScript, React, Next.js, Laravel, Pest, Python, Django, Go, Rust, Docker, monorepo and more. An `orca-plugin.json` marks an Orca plugin, and a `tsconfig.json` counts as TypeScript even without a `package.json`.
 - **Question packs** (`packs.ts`) declare the intake kinds they serve (`project`, `feature`) and the signals that switch them on (`when`) or off (`unless`). A Laravel repository, for example, gets "Blade, Livewire or Inertia?".
 - **Phases** (`pipeline.ts`) and **roles** (`roles.ts`) are data too. `createIntakeFactory().registerDetector(...).registerPack(...)` and `createRoleRegistry().register(...)` add or replace them by id.
 
@@ -131,11 +131,18 @@ Commands:
 ## Develop
 
 ```sh
-orca plugin test .               # factory, classifier, hook, command-line and MCP tests
-npx -p typescript tsc -p .       # type check (Orca transpiles without checking)
-orca plugin validate .
+npm ci
+npm run lint                     # Biome lint and format check; npm run format fixes it
+npm run typecheck                # tsc (Orca transpiles without checking)
+npm test                         # orca plugin test .: factory, classifier, hook, command-line and MCP tests
+npm run validate                 # orca plugin validate .
+npm run types                    # refresh the committed Orca typings in .orca/types
 orca plugin dev watch .          # load into Orca; needs your approval of the access it asks for
 ```
+
+CI runs `lint`, `typecheck` and `npm run test:ci` on every push and pull request. `test:ci` runs the factory tests on plain Node through a small `orca/testing` shim in `scripts/ci/`. The worker tests (`src/worker.test.ts`) need Orca's test harness, so they run only locally with `npm test`: run it before you push.
+
+Agent instructions, the code style and the release steps are in [AGENTS.md](AGENTS.md).
 
 ## License
 
