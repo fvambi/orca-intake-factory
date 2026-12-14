@@ -79,14 +79,15 @@ export function createTracker(orca: OrcaWorkerApi, deps: { settings(): Promise<S
   }
 
   /**
-   * True when Orca lists no agent at all in the run's workspace: the conductor's session is gone.
+   * True when Orca lists no agent in the run's workspace (a plain shell left behind does not count):
+   * the conductor's session is gone.
    * An idle conductor (`done`) is normal: it ends its turn while lanes work and Orca wakes it.
    */
   const conductorGone = async (run: RunState): Promise<boolean> => {
     if (!run.workspaceId) return false
     try {
       const { agents } = await orca.host.call('agents.list', { workspaceId: run.workspaceId })
-      return agents.length === 0
+      return !agents.some((a) => a.agent !== null)
     } catch {
       return false
     }

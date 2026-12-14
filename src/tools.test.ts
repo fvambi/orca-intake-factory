@@ -154,6 +154,18 @@ test('intake.status lists active runs and flags a run whose conductor is gone', 
   await worker.deactivate()
 })
 
+test('a shell left in the workspace after the conductor exits still counts as gone', async () => {
+  const path = folder({})
+  const worker = await mount(path)
+  worker.host.respond('agents.list', {
+    agents: [{ terminalId: 't1', title: 'zsh', agent: null, state: 'done', stateStartedAt: NOW }]
+  })
+  await call(worker, 'run_status', { workspace_path: path, slug: 'demo', phase: 'lanes', lanes_total: 2 })
+  at(3)
+  assert.match(String(await worker.command('intake.status')), /stalled: run Intake Factory: Resume$/)
+  await worker.deactivate()
+})
+
 test('a run at a gate, or during the intake, is never stalled by time alone', async () => {
   const path = folder({})
   const worker = await mount(path)
