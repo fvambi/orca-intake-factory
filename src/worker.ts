@@ -1,0 +1,249 @@
+// Intake Factory: makes every agent Orca launches analyse the project, ask the person questions,
+// and only then build. Orca transpiles this file when it loads: no build step.
+import type { OrcaWorkerApi } from 'orca/worker'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { createIntakeFactory, packFromLines, packsFromRepoConfig, type IntakeFactory } from './factory/factory.ts'
+import { renderSessionProtocol } from './factory/brief.ts'
+import type { IntakeKind, Snapshot } from './factory/types.ts'
+import { createRoleRegistry, ROLE_HEADING } from './factory/roles.ts'
+import { parseTag } from './factory/tags.ts'
+import { classifyPrompt, OPT_OUT } from './classify.ts'
+import { readSnapshot, unknownSnapshot } from './snapshot.ts'
+import { insertAfterExecutable, shellQuote, splitPrompt, withPrompt } from './command.ts'
+import { DEFAULTS, type Settings } from './settings.ts'
+import { startMcpServer } from './mcp.ts'
+import { intakeTools, MCP_NAME, MCP_PORT, mcpInstructions } from './agent-mcp.ts'
+
+export const MARKER = 'Intake Factory'
+export const REPO_CONFIG = '.intake-factory.json'
+
+const roles = createRoleRegistry()
+
+type Workspace = { id: string; path: string; hostId: string | null }
+type Kit = { protocol: string; project: string; feature: string }
+
+const WSL = /^(\\\\wsl\.localhost\\|\\\\wsl\$\\|\/\/wsl\.localhost\/)/i
+
+/** Agents whose CLI takes `--append-system-prompt`. */
+const SYSTEM_PROMPT_AGENTS = new Set(['claude'])
+
+
+let mcp: { close(): void } | null = null
+
+/** Tests set `mcpPort` to 0 so mounting the worker starts no server. */
+export const runtime = { mcpPort: MCP_PORT }
+
+export function deactivate(): void {
+  mcp?.close()
+  mcp = null
+}
+
+export default function activate(orca: OrcaWorkerApi): void {
+  let settings: Settings | null = null
+  // terminalId -> what the launch hook learned, so the prompt hook (which only gets a terminal id) can use it.
+  const terminals = new Map<string, { workspace: Workspace | null; protocol: boolean }>()
+
+  const loadSettings = async (): Promise<Settings> => {
+    if (settings) return settings
+    const stored = await orca.settings.get().catch(() => ({}))
+    settings = { ...DEFAULTS, ...(stored as Partial<Settings>) }
+    return settings
+  }
+  orca.settings.onDidChange(() => {
+    settings = null
+  })
+
+  /**
+   * Hooks and `workspace.readContext` name a workspace `<projectId>::<path>`, while `workspace.list`
+   * rows use `identity:…` ids; match either, then by the path the hook id carries.
+   */
+  const findWorkspace = async (workspaceId: string | null): Promise<Workspace | null> => {
+    if (!workspaceId) return null
+    const { workspaces } = await orca.host.call('workspace.list', {})
+    const sep = workspaceId.indexOf('::')
+    const [projectId, path] = sep > 0 ? [workspaceId.slice(0, sep), workspaceId.slice(sep + 2)] : [null, null]
+    const row =
+      workspaces.find((w) => w.id === workspaceId) ??
+      workspaces.find((w) => path !== null && w.path === path && (w.projectId === projectId || w.projectId === `repo:${projectId}`)) ??
+      workspaces.find((w) => path !== null && w.path === path)
+    return row ? { id: row.id, path: row.path, hostId: row.hostId } : null
+  }
+
+  /** Without a launch the worker saw (it restarted, say), the focused workspace is the only cheap lookup. */
+  const workspaceOfTerminal = async (terminalId: string): Promise<Workspace | null> => {
+    const context = await orca.host.call('workspace.readContext', {})
+    if (!context?.workspaceId || !context.terminals.some((t) => t.id === terminalId)) return null
+    return findWorkspace(context.workspaceId)
+  }
+
+  /** The plugin reads files on this machine only: remote and WSL workspaces get an uninspected brief. */
+  const isLocal = (w: Workspace | null): w is Workspace =>
+    !!w && (w.hostId === 'local' || w.hostId === null) && !WSL.test(w.path) && process.platform !== 'win32'
+
+  const factoryFor = (snapshot: Snapshot, s: Settings): IntakeFactory => {
+    const factory = createIntakeFactory()
+    for (const pack of packsFromRepoConfig(snapshot.read(REPO_CONFIG))) factory.registerPack(pack)
+    const project = packFromLines('custom.project', 'Your standing project questions', ['project'], s.customProjectQuestions)
+    const feature = packFromLines('custom.feature', 'Your standing feature questions', ['feature'], s.customFeatureQuestions)
+    if (project) factory.registerPack(project)
+    if (feature) factory.registerPack(feature)
+    return factory
+  }
+
+  const snapshotOf = (w: Workspace | null) => (isLocal(w) ? readSnapshot(w.path) : unknownSnapshot())
+
+  /** The full brief, inline: for remote workspaces, whose agents cannot read files on this machine. */
+  const inlineBrief = (kind: IntakeKind, w: Workspace | null, s: Settings, request?: string) => {
+    const snapshot = snapshotOf(w)
+    return factoryFor(snapshot, s).build(kind, snapshot, { ...s, request }).markdown
+  }
+
+  /**
+   * Writes the workspace's kit: the session protocol and both briefs. Prompts only point at these
+   * files, because Orca caps a launch prompt at 4096 characters. One folder per workspace,
+   * rewritten on every use, so it never goes stale or piles up.
+   */
+  const writeKit = (w: Workspace, s: Settings): Kit => {
+    const snapshot = readSnapshot(w.path)
+    const factory = factoryFor(snapshot, s)
+    const profile = factory.profile(snapshot)
+    const dir = join(tmpdir(), 'orca-intake-factory', w.id.replace(/[^A-Za-z0-9_-]/g, '_'))
+    mkdirSync(dir, { recursive: true })
+    const kit: Kit = { protocol: join(dir, 'protocol.md'), project: join(dir, 'project-intake.md'), feature: join(dir, 'feature-intake.md') }
+    writeFileSync(kit.protocol, renderSessionProtocol(profile, factory.packsFor('project', profile), factory.packsFor('feature', profile), s), 'utf8')
+    writeFileSync(kit.project, factory.build('project', snapshot, s).markdown, 'utf8')
+    writeFileSync(kit.feature, factory.build('feature', snapshot, s).markdown, 'utf8')
+    return kit
+  }
+
+  const pointer = (kind: IntakeKind, file: string, s: Settings) =>
+    `(${MARKER}: this is a ${kind === 'project' ? 'project setup' : 'feature'} request. Before you act, read ${file} and follow it: analyse, ask me, wait for my answers, then ${s.pipeline === 'full' ? 'deliver through the pipeline it describes' : 'build'}.)`
+
+  /**
+   * What a prompt becomes, or null to leave it. Shared by both hooks: a launch prompt arrives
+   * inside the agent's command line, every other prompt through agent.prompt.before.
+   */
+  const rewritePrompt = (
+    prompt: string,
+    inputKind: 'launch' | 'orchestration' | 'driving',
+    s: Settings,
+    workspace: Workspace | null,
+    hasProtocol: boolean
+  ): string | null => {
+    if (!s.enabled) return null
+    // A conductor's task spec names the worker's role; give that worker its protocol once.
+    // Workers never get an intake: they ask their conductor, not the person.
+    const tag = parseTag(prompt)
+    if (tag || inputKind === 'orchestration') {
+      const protocol = tag && !prompt.includes(ROLE_HEADING) ? roles.render(tag, s) : null
+      return protocol ? `${prompt}\n\n---\n\n${protocol}` : null
+    }
+    if (inputKind !== 'launch' || prompt.includes(MARKER) || OPT_OUT.test(prompt)) return null
+    const kind = classifyPrompt(prompt)
+    if (!kind) return null
+    if (hasProtocol) {
+      const then = s.pipeline === 'full' ? 'deliver through the pipeline' : 'build'
+      return `${prompt}\n\n(${MARKER}: this is a ${kind === 'project' ? 'project setup' : 'feature'} request. Run the ${kind} intake from your instructions: analyse, ask, wait for answers, then ${then}.)`
+    }
+    if (isLocal(workspace)) return `${prompt}\n\n${pointer(kind, writeKit(workspace, s)[kind], s)}`
+    return `${inlineBrief(kind, workspace, s, prompt)}\n---\nStart with step 1 now.`
+  }
+
+  orca.hooks.on('agent.launch.before', async (event, next) => {
+    const s = await loadSettings()
+    if (!s.enabled) return next(event)
+    const workspace = await findWorkspace(event.workspaceId).catch(() => null)
+    const hasProtocol =
+      s.injectSessionProtocol &&
+      SYSTEM_PROMPT_AGENTS.has(event.agent) &&
+      isLocal(workspace) &&
+      !event.command.includes('--append-system-prompt') &&
+      !event.command.includes('--system-prompt')
+    if (event.terminalId) terminals.set(event.terminalId, { workspace, protocol: hasProtocol })
+    let command = event.command
+    const launchPrompt = splitPrompt(command)
+    if (launchPrompt) {
+      const rewritten = rewritePrompt(launchPrompt.prompt, 'launch', s, workspace, hasProtocol)
+      if (rewritten !== null) command = withPrompt(launchPrompt, rewritten)
+    }
+    if (hasProtocol) {
+      const kit = writeKit(workspace, s)
+      command = insertAfterExecutable(command, `--append-system-prompt "$(cat ${shellQuote(kit.protocol)})"`)
+    }
+    orca.log(
+      `launch ${event.agent} in ${workspace?.path ?? `unknown workspace ${event.workspaceId}`}: protocol ${hasProtocol ? 'added' : 'not added'}, launch prompt ${launchPrompt ? (command === event.command ? 'unchanged' : 'rewritten') : 'none'} | ${event.command.slice(0, 160)}`
+    )
+    return command === event.command ? next(event) : next({ ...event, command })
+  })
+
+  orca.hooks.on('agent.prompt.before', async (event, next) => {
+    const s = await loadSettings()
+    const known = terminals.get(event.terminalId)
+    const workspace =
+      known?.workspace ?? (event.inputKind === 'launch' ? await workspaceOfTerminal(event.terminalId).catch(() => null) : null)
+    const rewritten = rewritePrompt(event.prompt, event.inputKind, s, workspace, known?.protocol ?? false)
+    orca.log(`prompt (${event.inputKind}) to ${event.agent ?? 'agent'} in ${event.terminalId}: ${rewritten === null ? 'unchanged' : 'rewritten'} | ${event.prompt.slice(0, 120).replace(/\s+/g, ' ')}`)
+    return rewritten === null ? next(event) : next({ ...event, prompt: rewritten })
+  })
+
+  const launchIntake = (kind: IntakeKind) => async () => {
+    const s = await loadSettings()
+    const context = await orca.host.call('workspace.readContext', {})
+    if (!context?.workspaceId) return 'Open a workspace first: the intake runs in the focused one.'
+    const workspace = await findWorkspace(context.workspaceId)
+    if (!isLocal(workspace)) return 'The interview commands need a workspace on this machine; on remote workspaces, describe the work in a new agent tab instead.'
+    const file = writeKit(workspace, s)[kind]
+    const prompt =
+      kind === 'feature'
+        ? `Ask me which feature I want to build. Then run the feature intake in ${file} for it and follow that file to the end.`
+        : `Run the project setup intake in ${file} for this workspace and follow that file to the end.`
+    await orca.host.call('agent.launch', { workspaceId: context.workspaceId, agent: s.defaultAgent, prompt })
+    return `Started ${s.defaultAgent} with the ${kind} intake in ${context.displayName}.`
+  }
+  /** The workspace holding `path`: the longest workspace path it starts with. */
+  const workspaceAt = async (path: string): Promise<Workspace | null> => {
+    const { workspaces } = await orca.host.call('workspace.list', {})
+    const holding = workspaces.filter((w) => path === w.path || path.startsWith(`${w.path.replace(/\/+$/, '')}/`))
+    const row = holding.sort((a, b) => b.path.length - a.path.length)[0]
+    return row ? { id: row.id, path: row.path, hostId: row.hostId } : null
+  }
+
+  // Chats and orchestration workers never pass through hooks; the MCP server reaches them all.
+  const tools = intakeTools({
+    settings: loadSettings,
+    roles,
+    async brief(kind, path, request, s) {
+      // Only folders Orca knows as workspaces are read; anything else gets an uninspected brief.
+      const workspace = await workspaceAt(path).catch(() => null)
+      orca.log(`intake_brief ${kind} for ${path}: ${workspace ? workspace.path : 'no Orca workspace, not inspected'}`)
+      return inlineBrief(kind, workspace, s, request)
+    }
+  })
+  // Panels and tests reach the same tools without the network.
+  orca.panels.handle('mcp.call', async (input) => {
+    const { name, args } = input as { name: string; args: Record<string, unknown> }
+    const tool = tools.find((t) => t.name === name)
+    if (!tool) throw new Error(`Unknown tool: ${name}`)
+    return tool.call(args ?? {})
+  })
+  if (runtime.mcpPort) mcp = startMcpServer({
+    port: runtime.mcpPort,
+    name: MCP_NAME,
+    version: '0.1.0',
+    instructions: async () => mcpInstructions(await loadSettings()),
+    tools,
+    log: (line) => orca.log(line)
+  })
+
+  orca.commands.register('intake.status', async () => {
+    const s = await loadSettings()
+    return `Intake Factory is ${s.enabled ? 'on' : 'off'}; pipeline ${s.pipeline}. Agents reach it through the MCP server ${MCP_NAME} at http://127.0.0.1:${MCP_PORT}/mcp.`
+  })
+  void orca.host
+    .call('statusBar.update', { id: 'intake', text: 'Intake', tooltip: `Intake Factory: agents analyse, ask, then deliver (MCP on port ${MCP_PORT})` })
+    .catch(() => undefined)
+  orca.commands.register('intake.project', launchIntake('project'))
+  orca.commands.register('intake.feature', launchIntake('feature'))
+}

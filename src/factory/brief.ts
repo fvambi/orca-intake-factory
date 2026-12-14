@@ -1,0 +1,131 @@
+// Turns a profile and its question packs into instructions an agent follows.
+import { renderPipeline } from './pipeline.ts'
+import type { IntakeKind, IntakeOptions, Profile, QuestionPack } from './types.ts'
+
+const full = (o: IntakeOptions) => o.pipeline === 'full'
+
+const confirmStep = (o: IntakeOptions) =>
+  full(o)
+    ? '3. **Confirm, then deliver.** Summarise the decisions and ask for a go-ahead, then run the delivery pipeline below.'
+    : '3. **Confirm, then build.**'
+
+const WORKER_EXCEPTION =
+  '- **You are a worker, not the conductor,** when your prompt is an Orca orchestration dispatch (it carries Task and Dispatch ids) or starts with an `[intake-factory role=…]` tag. Then skip the intake and this pipeline, follow your role protocol, and ask questions through `orca orchestration ask`, never the person.'
+
+const describeProfile = (profile: Profile): string => {
+  if (profile.isEmpty) return '- The folder is empty apart from scaffolding (git, README, licence): this is a **new project**.'
+  if (!profile.signals.length) return '- No known stack markers at the top level. Look deeper before asking.'
+  const byCategory = new Map<string, string[]>()
+  for (const s of profile.signals) byCategory.set(s.category, [...(byCategory.get(s.category) ?? []), s.label])
+  return [...byCategory].map(([category, labels]) => `- ${category}: ${labels.join(', ')}`).join('\n')
+}
+
+const renderPacks = (packs: QuestionPack[]): string =>
+  packs
+    .map((pack) => {
+      const lines = pack.questions.map((q) => {
+        const options = q.options?.length ? ` _(options: ${q.options.join(' / ')})_` : ''
+        const why = q.why ? `\n     - why: ${q.why}` : ''
+        return `  - ${q.text}${options}${why}`
+      })
+      return `- **${pack.title}**\n${lines.join('\n')}`
+    })
+    .join('\n')
+
+const askRules = (options: IntakeOptions): string =>
+  [
+    `- Ask at most ${options.maxQuestions} questions per round, grouped by topic, most decisive first. Skip any question the code or the request already answers, and say what you inferred instead.`,
+    '- Make every question concrete: name the files, modules, versions and patterns you found, and offer a recommended default with the reason.',
+    '- Use your structured question tool when you have one (for example AskUserQuestion); otherwise send a numbered list and stop.',
+    '- **Wait for the answers.** Do not create, edit or delete files, install packages or run generators before the person has answered.',
+    '- If an answer opens a new decision, ask one short follow-up round. Then summarise the decisions as a plan and ask for a go-ahead.',
+    options.decisionLog
+      ? `- After the go-ahead, record the questions, answers and plan in \`${options.decisionLog}\` (one dated Markdown file per intake) before you start building.`
+      : full(options)
+        ? '- After the go-ahead, deliver through the pipeline.'
+        : '- After the go-ahead, implement following the agreed plan.'
+  ].join('\n')
+
+const ANALYSE: Record<IntakeKind, string> = {
+  project: [
+    '1. **Analyse first.** Inspect the folder: files, manifests, lockfiles, CI, docs, agent instructions (AGENTS.md, CLAUDE.md) and git history. Note what is already decided.',
+    '2. **Ask.** Turn the open topics below into questions tailored to what you found.'
+  ].join('\n'),
+  feature: [
+    '1. **Analyse first.** Read the code the feature touches: entry points, similar existing features, data models, tests and conventions. Note the patterns to follow.',
+    '2. **Ask.** Turn the open topics below into questions tailored to the request and the code you read.'
+  ].join('\n')
+}
+
+export function renderBrief(kind: IntakeKind, profile: Profile, packs: QuestionPack[], options: IntakeOptions): string {
+  const heading = kind === 'project' ? 'Project setup intake' : 'Feature intake'
+  const request = options.request?.trim() ? `\n\n## Request\n\n${options.request.trim()}` : ''
+  return `# ${heading} (Intake Factory)
+
+Before you implement anything, run this intake.${request}
+
+## What Orca detected in \`${profile.root}\`
+
+${describeProfile(profile)}
+
+## Steps
+
+${ANALYSE[kind]}
+${confirmStep(options)}
+
+## Rules
+
+${askRules(options)}
+
+## Topics to settle
+
+${renderPacks(packs)}
+${full(options) ? `\n${renderPipeline(kind, options)}` : ''}`
+}
+
+/** Standing instructions for a whole agent session: they cover requests the person types later. */
+export function renderSessionProtocol(
+  profile: Profile,
+  projectPacks: QuestionPack[],
+  featurePacks: QuestionPack[],
+  options: IntakeOptions
+): string {
+  const featureTrigger =
+    options.featureMode === 'always'
+      ? 'every request to build a new feature or capability'
+      : 'every request to build a new feature or capability that spans more than one file or leaves real design choices open (skip the intake for typo fixes, one-line changes and questions)'
+  const project = profile.isEmpty
+    ? `This workspace is a **new, empty project**. Before anything else, even if the first message only says hello, run the project setup intake below. Do not scaffold or install anything until it is answered.`
+    : `If the person asks to set up, bootstrap or restructure this project, run the project setup intake below first.`
+  return `# Intake Factory protocol
+
+You work inside Orca with the Intake Factory plugin. Its rule: **analyse first, then ask, then build.**
+
+## When it applies
+
+- ${project}
+- Run the feature intake for ${featureTrigger}.
+- When the person says to skip the questions, or the request already answers them, proceed and state your assumptions.
+${WORKER_EXCEPTION}
+
+## What Orca detected in \`${profile.root}\`
+
+${describeProfile(profile)}
+
+## How to run an intake
+
+1. **Analyse first.** For a project: files, manifests, CI, docs, agent instructions and git history. For a feature: the code it touches, similar features, data models, tests and conventions.
+2. **Ask.** Turn the topics below into questions tailored to what you found.
+${confirmStep(options)}
+
+${askRules(options)}
+
+## Project setup topics
+
+${renderPacks(projectPacks)}
+
+## Feature topics
+
+${renderPacks(featurePacks)}
+${full(options) ? `\n${renderPipeline(profile.isEmpty ? 'project' : 'feature', options)}` : ''}`
+}

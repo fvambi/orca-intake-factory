@@ -1,0 +1,314 @@
+// Runs the hooks and commands as Orca would, against real folders on disk.
+import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import * as main from './worker'
+import { handleRpc } from './mcp'
+import { intakeTools, mcpInstructions } from './agent-mcp'
+import { createRoleRegistry } from './factory/roles'
+import { DEFAULTS } from './settings'
+
+main.runtime.mcpPort = 0
+import { shellQuote, splitPrompt } from './command'
+
+const CAPS = ['workspace:read', 'agent:launch', 'settings:own']
+const HOOKS = ['agent.launch.before', 'agent.prompt.before']
+const COMMANDS = ['intake.project', 'intake.feature', 'intake.status']
+
+let counter = 0
+const created: string[] = []
+afterEach(() => {
+  for (const dir of created.splice(0)) rmSync(dir, { recursive: true, force: true })
+  rmSync(join(tmpdir(), 'orca-intake-factory', 'identity_wt2_local_intake-factory-test'), { recursive: true, force: true })
+})
+const folder = (files: Record<string, string>): string => {
+  const dir = join(tmpdir(), `intake-factory-test-${Date.now()}-${counter++}`)
+  created.push(dir)
+  mkdirSync(dir, { recursive: true })
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text, 'utf8')
+  return dir
+}
+
+// Real Orca ids: workspace.list rows use `identity:…`, hooks and readContext `<projectId>::<path>`.
+let hookWorkspaceId = ''
+const LIST_ID = 'identity:wt2:local:intake-factory-test'
+
+const mount = (path: string, settings: Record<string, unknown> = {}) => {
+  hookWorkspaceId = `p1::${path}`
+  return mountWorker(main, {
+    hooks: HOOKS,
+    commands: COMMANDS,
+    host: mockHost({
+      capabilities: CAPS,
+      settings: settings as never,
+      results: {
+        'workspace.list': {
+          workspaces: [{ id: LIST_ID, kind: 'worktree', name: 'app', project: 'app', projectId: 'p1', path, branch: 'main', hostId: 'local' }],
+          truncated: false
+        },
+        'workspace.readContext': { workspaceId: hookWorkspaceId, branch: 'main', displayName: 'app', terminals: [] },
+        'agent.launch': { terminalId: 't9' }
+      }
+    })
+  })
+}
+
+/** A launch as Orca sends it: flags, then the launch prompt (if any) after `'--'`. */
+const launch = (agent: string, terminalId = 't1', launchPrompt?: string) => ({
+  agent,
+  workspaceId: hookWorkspaceId,
+  workspaceKind: 'worktree' as const,
+  terminalId,
+  command: `${agent} '--dangerously-skip-permissions'${launchPrompt === undefined ? '' : ` '--' ${shellQuote(launchPrompt)}`}`,
+  env: {}
+})
+
+const prompt = (text: string, terminalId = 't1', inputKind: 'launch' | 'orchestration' | 'driving' = 'launch') => ({
+  agent: 'codex',
+  terminalId,
+  prompt: text,
+  inputKind
+})
+
+const protocolFile = (command: string): string => {
+  const match = /^\S+ --append-system-prompt "\$\(cat '([^']+)'\)" /.exec(command)
+  assert.ok(match, `command has the protocol flag: ${command}`)
+  return readFileSync(match![1], 'utf8')
+}
+
+test('a Claude launch in an empty repo gets the protocol, marked as a new project', async () => {
+  const worker = await mount(folder({ 'README.md': '# app', '.gitignore': 'node_modules' }))
+  const decision = await worker.hooks.fire('agent.launch.before', launch('claude'))
+  assert.equal(decision.kind, 'continue')
+  if (decision.kind !== 'continue') return
+  const text = protocolFile(decision.event.command)
+  assert.match(text, /This workspace is a \*\*new, empty project\*\*/)
+  assert.match(text, /\*\*Project goals and scope\*\*/)
+  assert.match(text, /\*\*Feature scope\*\*/)
+  await worker.deactivate()
+})
+
+test('the protocol names the detected stack and its packs', async () => {
+  const composer = JSON.stringify({ require: { 'laravel/framework': '^11.0' }, 'require-dev': { 'pestphp/pest': '^3' } })
+  const worker = await mount(folder({ 'composer.json': composer, artisan: '' }))
+  const decision = await worker.hooks.fire('agent.launch.before', launch('claude'))
+  if (decision.kind !== 'continue') return assert.fail('launch was denied')
+  const text = protocolFile(decision.event.command)
+  assert.match(text, /- framework: Laravel/)
+  assert.match(text, /- testing: Pest/)
+  assert.match(text, /\*\*Laravel\*\*/)
+  assert.ok(!text.includes('new, empty project'))
+  await worker.deactivate()
+})
+
+test('other agents launch unchanged; disabled plugin launches Claude unchanged', async () => {
+  const path = folder({})
+  const worker = await mount(path)
+  assert.deepEqual(await worker.hooks.fire('agent.launch.before', launch('codex')), { kind: 'continue', event: launch('codex') })
+  await worker.deactivate()
+  const off = await mount(path, { enabled: false })
+  assert.deepEqual(await off.hooks.fire('agent.launch.before', launch('claude')), { kind: 'continue', event: launch('claude') })
+  await off.deactivate()
+})
+
+/** The kit file a rewritten prompt points at, read back from disk. */
+const pointedFile = (text: string): string => {
+  const match = /read (\S+\.md) and follow it/.exec(text)
+  assert.ok(match, `prompt points at a kit file: ${text}`)
+  return readFileSync(match![1], 'utf8')
+}
+
+const rewritten = async (decision: { kind: string; event?: { prompt: string } }) => {
+  assert.equal(decision.kind, 'continue')
+  return decision.event!.prompt
+}
+
+test('a feature launch prompt for a non-Claude agent points at the feature brief', async () => {
+  const worker = await mount(folder({ 'package.json': JSON.stringify({ dependencies: { react: '19' } }) }), { decisionLog: 'docs/intake' })
+  await worker.hooks.fire('agent.launch.before', launch('codex', 't2'))
+  const text = await rewritten(await worker.hooks.fire('agent.prompt.before', prompt('Add a CSV export button to the reports page', 't2')))
+  assert.match(text, /^Add a CSV export button to the reports page\n\n\(Intake Factory: this is a feature request\. Before you act, read /)
+  assert.match(text, /then deliver through the pipeline it describes\.\)$/)
+  const file = pointedFile(text)
+  assert.match(file, /^# Feature intake \(Intake Factory\)/)
+  assert.match(file, /- framework: React/)
+  assert.match(file, /\*\*Frontend\*\*/)
+  assert.match(file, /`docs\/intake`/)
+  assert.match(file, /## Delivery pipeline: you are the conductor/)
+  await worker.deactivate()
+})
+
+test('a Claude session that has the protocol gets a one-line reminder', async () => {
+  const worker = await mount(folder({}))
+  await worker.hooks.fire('agent.launch.before', launch('claude', 't3'))
+  assert.equal(
+    await rewritten(await worker.hooks.fire('agent.prompt.before', prompt('Set up a new project for our booking API', 't3'))),
+    'Set up a new project for our booking API\n\n(Intake Factory: this is a project setup request. Run the project intake from your instructions: analyse, ask, wait for answers, then deliver through the pipeline.)'
+  )
+  await worker.deactivate()
+})
+
+test('the session protocol carries the pipeline and tells workers they are not the conductor', async () => {
+  const worker = await mount(folder({ 'go.mod': 'module x' }))
+  const decision = await worker.hooks.fire('agent.launch.before', launch('claude'))
+  if (decision.kind !== 'continue') return assert.fail('launch was denied')
+  const text = protocolFile(decision.event.command)
+  assert.match(text, /## Delivery pipeline: you are the conductor/)
+  assert.match(text, /\*\*You are a worker, not the conductor,\*\*/)
+  await worker.deactivate()
+  const off = await mount(folder({}), { pipeline: 'off' })
+  const plain = await off.hooks.fire('agent.launch.before', launch('claude'))
+  if (plain.kind !== 'continue') return assert.fail('launch was denied')
+  assert.ok(!protocolFile(plain.event.command).includes('Delivery pipeline'))
+  await off.deactivate()
+})
+
+test('a terminal the worker never saw launch is found through the focused workspace', async () => {
+  const worker = await mount(folder({ 'go.mod': 'module x' }))
+  worker.host.respond('workspace.readContext', { workspaceId: hookWorkspaceId, branch: 'main', displayName: 'app', terminals: [{ id: 't7' }] })
+  const text = await rewritten(await worker.hooks.fire('agent.prompt.before', prompt('Add a health check endpoint', 't7')))
+  assert.match(pointedFile(text), /- language: Go/)
+  await worker.deactivate()
+})
+
+test('a prompt whose workspace is unknown or remote gets the brief inline', async () => {
+  const worker = await mount(folder({}))
+  const text = await rewritten(await worker.hooks.fire('agent.prompt.before', prompt('Add a health check endpoint', 't8')))
+  assert.match(text, /^# Feature intake \(Intake Factory\)/)
+  assert.match(text, /## Request\n\nAdd a health check endpoint/)
+  await worker.deactivate()
+})
+
+const LANE_SPEC = '[intake-factory role=lane run=run_7 lane=api board="/repo x/.intake-factory/invites/board.md"]\nBuild the invites API.'
+
+test('a tagged dispatch gets its role protocol once, with the board path', async () => {
+  const worker = await mount(folder({}))
+  const dispatch = prompt(`Task t1 Dispatch d1\n${LANE_SPEC}`, 't4', 'orchestration')
+  const text = await rewritten(await worker.hooks.fire('agent.prompt.before', dispatch))
+  assert.match(text, /^Task t1 Dispatch d1\n\[intake-factory role=lane/)
+  assert.match(text, /# Intake Factory role protocol: lane `api`/)
+  assert.match(text, /`\/repo x\/\.intake-factory\/invites\/board\.md`/)
+  assert.match(text, /orca orchestration send --type handoff --subject "contract: <name>"/)
+  const again = prompt(text, 't4', 'orchestration')
+  assert.deepEqual(await worker.hooks.fire('agent.prompt.before', again), { kind: 'continue', event: again })
+  await worker.deactivate()
+})
+
+test('a tagged spec that arrives as a launch prompt is a worker, never an intake', async () => {
+  const worker = await mount(folder({}))
+  const text = await rewritten(await worker.hooks.fire('agent.prompt.before', prompt(`Add a feature.\n${LANE_SPEC}`)))
+  assert.ok(!text.includes('Feature intake'))
+  assert.match(text, /# Intake Factory role protocol: lane `api`/)
+  await worker.deactivate()
+})
+
+test('untagged dispatches, opt-outs, plain questions and conductor briefs pass unchanged', async () => {
+  const worker = await mount(folder({}))
+  await worker.command('intake.feature')
+  const [launched] = worker.host.callsOf('agent.launch') as { prompt: string }[]
+  const conductorBrief = pointedFileFromCommand(launched.prompt)
+  for (const p of [
+    prompt('Add a CSV export feature', 't1', 'orchestration'),
+    prompt('Add a CSV export feature [no-intake]'),
+    prompt('Why does the login test fail?'),
+    prompt(conductorBrief, 't1', 'orchestration')
+  ])
+    assert.deepEqual(await worker.hooks.fire('agent.prompt.before', p), { kind: 'continue', event: p })
+  await worker.deactivate()
+})
+
+test('repo and settings questions join the brief', async () => {
+  const repoConfig = JSON.stringify({ packs: [{ id: 'acme', title: 'Acme rules', kinds: ['feature'], questions: ['Which Jira epic is this under?'] }] })
+  const worker = await mount(folder({ '.intake-factory.json': repoConfig }), { customFeatureQuestions: '- Does legal need to review it?\n\n' })
+  await worker.hooks.fire('agent.launch.before', launch('codex'))
+  const file = pointedFile(await rewritten(await worker.hooks.fire('agent.prompt.before', prompt('Implement a webhook integration for Stripe'))))
+  assert.match(file, /\*\*Acme rules\*\*\n  - Which Jira epic is this under\?/)
+  assert.match(file, /\*\*Your standing feature questions\*\*\n  - Does legal need to review it\?/)
+  await worker.deactivate()
+})
+
+const pointedFileFromCommand = (text: string): string => {
+  const match = /intake in (\S+\.md)/.exec(text)
+  assert.ok(match, `prompt names the brief file: ${text}`)
+  return readFileSync(match![1], 'utf8')
+}
+
+test('the project interview command launches the default agent with a short prompt', async () => {
+  const worker = await mount(folder({}), { defaultAgent: 'codex' })
+  assert.equal(await worker.command('intake.project'), 'Started codex with the project intake in app.')
+  const [params] = worker.host.callsOf('agent.launch') as { workspaceId: string; agent: string; prompt: string }[]
+  assert.equal(params.workspaceId, hookWorkspaceId)
+  assert.equal(params.agent, 'codex')
+  assert.ok(params.prompt.length < 4096)
+  const file = pointedFileFromCommand(params.prompt)
+  assert.match(file, /^# Project setup intake \(Intake Factory\)/)
+  assert.match(file, /this is a \*\*new project\*\*/)
+  assert.match(file, /starts with a `foundation` lane/)
+  await worker.deactivate()
+})
+
+test('a launch prompt inside the command line gets the intake, and the flag goes before --', async () => {
+  const worker = await mount(folder({ 'go.mod': 'module x' }))
+  const decision = await worker.hooks.fire('agent.launch.before', launch('claude', 't5', "Add a stats command that's fast"))
+  if (decision.kind !== 'continue') return assert.fail('launch was denied')
+  const { command } = decision.event
+  assert.match(command, /^claude --append-system-prompt "\$\(cat '[^']+protocol\.md'\)" '--dangerously-skip-permissions' '--' '/)
+  assert.equal(
+    splitPrompt(command)?.prompt,
+    "Add a stats command that's fast\n\n(Intake Factory: this is a feature request. Run the feature intake from your instructions: analyse, ask, wait for answers, then deliver through the pipeline.)"
+  )
+  await worker.deactivate()
+})
+
+test('a codex launch prompt in the command line points at the kit', async () => {
+  const worker = await mount(folder({}))
+  const decision = await worker.hooks.fire('agent.launch.before', launch('codex', 't6', 'Implement CSV export for reports'))
+  if (decision.kind !== 'continue') return assert.fail('launch was denied')
+  const prompt = splitPrompt(decision.event.command)?.prompt ?? ''
+  assert.ok(decision.event.command.startsWith("codex '--dangerously-skip-permissions' '--' 'Implement CSV export for reports"))
+  assert.match(pointedFile(prompt), /^# Feature intake \(Intake Factory\)/)
+  await worker.deactivate()
+})
+
+test('splitPrompt reads shell-quoted prompts and leaves other commands alone', () => {
+  assert.deepEqual(splitPrompt(String.raw`claude '--' 'it'\''s "fine"'`), { head: 'claude', separator: " '--' ", prompt: `it's "fine"` })
+  assert.equal(splitPrompt("claude '--model' 'opus'"), null)
+  assert.equal(splitPrompt('claude'), null)
+})
+
+test('the MCP server answers initialize with the protocol and lists its tools', async () => {
+  const tools = intakeTools({ settings: async () => DEFAULTS, roles: createRoleRegistry(), brief: async (kind, path) => `${kind} brief for ${path}` })
+  const options = { port: 0, name: 'intake-factory', version: '0.1.0', instructions: async () => mcpInstructions(DEFAULTS), tools, log: () => {} }
+  const init = (await handleRpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }, options)) as {
+    result: { protocolVersion: string; instructions: string; capabilities: unknown }
+  }
+  assert.equal(init.result.protocolVersion, '2025-03-26')
+  assert.deepEqual(init.result.capabilities, { tools: {} })
+  assert.match(init.result.instructions, /Call the `intake_brief` tool/)
+  assert.match(init.result.instructions, /call `role_protocol` with the tag's values/)
+  assert.equal(await handleRpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, options), null)
+  const list = (await handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, options)) as { result: { tools: { name: string }[] } }
+  assert.deepEqual(list.result.tools.map((t) => t.name), ['intake_brief', 'role_protocol'])
+  const call = (await handleRpc(
+    { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'intake_brief', arguments: { kind: 'feature', workspace_path: '/w' } } },
+    options
+  )) as { result: { content: { text: string }[] } }
+  assert.equal(call.result.content[0].text, 'feature brief for /w')
+  const bad = (await handleRpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'role_protocol', arguments: { role: 'x', run: 'r', board: '/b' } } }, options)) as {
+    result: { isError: boolean; content: { text: string }[] }
+  }
+  assert.equal(bad.result.isError, true)
+  assert.match(bad.result.content[0].text, /Unknown role "x"\. Known roles: lane, reviewer/)
+})
+
+test('intake_brief reads only the Orca workspace that holds the path', async () => {
+  const path = folder({ 'go.mod': 'module x' })
+  const worker = await mount(path)
+  const inside = (await worker.request('mcp.call', { name: 'intake_brief', args: { kind: 'feature', workspace_path: `${path}/src`, request: 'Add caching' } })) as string
+  assert.match(inside, /- language: Go/)
+  assert.match(inside, /## Request\n\nAdd caching/)
+  const outside = (await worker.request('mcp.call', { name: 'intake_brief', args: { kind: 'project', workspace_path: '/etc' } })) as string
+  assert.match(outside, /in `the current workspace`/)
+  await worker.deactivate()
+})

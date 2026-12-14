@@ -1,0 +1,205 @@
+{
+  "manifestVersion": 2,
+  "id": "intake-factory",
+  "name": "Intake Factory",
+  "version": "0.1.0",
+  "description": "Agents analyse the project, ask you how a new project or feature should be built, then deliver it through an orchestrated pipeline: plan, parallel lanes that talk to each other, review, feedback and a final PR.",
+  "author": {
+    "name": "fvambi",
+    "url": "https://github.com/fvambi"
+  },
+  "repository": "https://github.com/fvambi/orca-intake-factory",
+  "homepage": "https://github.com/fvambi/orca-intake-factory",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.276"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "agent:launch"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ],
+  "contributes": {
+    "hooks": [
+      {
+        "event": "agent.launch.before"
+      },
+      {
+        "event": "agent.prompt.before"
+      }
+    ],
+    "commands": [
+      {
+        "id": "intake.project",
+        "title": "Intake Factory: Set up this project (interview, then pipeline)",
+        "when": "workspace"
+      },
+      {
+        "id": "intake.feature",
+        "title": "Intake Factory: Build a new feature (interview, then pipeline)",
+        "when": "workspace"
+      },
+      {
+        "id": "intake.status",
+        "title": "Intake Factory: Show status"
+      }
+    ],
+    "settings": [
+      {
+        "key": "enabled",
+        "title": "Run intakes",
+        "description": "Make agents analyse, ask and wait for answers before they set up a project or build a feature.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "injectSessionProtocol",
+        "title": "Add the protocol to Claude Code sessions",
+        "description": "Appends the intake protocol to Claude Code's system prompt at launch, so it also covers requests you type later. Other agents get the intake only in prompts Orca sends.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "featureMode",
+        "title": "Feature intake",
+        "type": "string",
+        "default": "non-trivial",
+        "enum": [
+          "non-trivial",
+          "always"
+        ],
+        "enumLabels": [
+          "Only for non-trivial features",
+          "For every feature request"
+        ]
+      },
+      {
+        "key": "maxQuestions",
+        "title": "Questions per round",
+        "type": "integer",
+        "default": 8,
+        "minimum": 1,
+        "maximum": 20
+      },
+      {
+        "key": "decisionLog",
+        "title": "Decision log folder",
+        "description": "Folder in the repository where the agent records each intake's answers and plan, such as docs/intake. Leave empty to keep them in the chat.",
+        "type": "string",
+        "default": "",
+        "placeholder": "docs/intake"
+      },
+      {
+        "key": "defaultAgent",
+        "title": "Agent for the interview commands",
+        "type": "string",
+        "default": "claude",
+        "placeholder": "claude"
+      },
+      {
+        "key": "customProjectQuestions",
+        "title": "Your project setup questions",
+        "description": "One question per line, asked in every project intake.",
+        "type": "string",
+        "default": "",
+        "multiline": true
+      },
+      {
+        "key": "customFeatureQuestions",
+        "title": "Your feature questions",
+        "description": "One question per line, asked in every feature intake.",
+        "type": "string",
+        "default": "",
+        "multiline": true
+      },
+      {
+        "key": "pipeline",
+        "title": "Delivery after the intake",
+        "type": "string",
+        "default": "full",
+        "enum": [
+          "full",
+          "off"
+        ],
+        "enumLabels": [
+          "Orchestrated pipeline: plan, lanes, review, feedback, PR",
+          "Off: the agent builds it alone"
+        ]
+      },
+      {
+        "key": "maxParallelLanes",
+        "title": "Lanes running at once",
+        "type": "integer",
+        "default": 4,
+        "minimum": 1,
+        "maximum": 8
+      },
+      {
+        "key": "laneAgent",
+        "title": "Agent for lanes",
+        "description": "Agent id for lane workers, such as claude or codex. Empty uses the conductor's own agent.",
+        "type": "string",
+        "default": "",
+        "placeholder": "claude"
+      },
+      {
+        "key": "reviewerAgent",
+        "title": "Agent for reviews",
+        "description": "Agent id for the reviewer. Empty picks a different installed agent than the lanes when there is one.",
+        "type": "string",
+        "default": "",
+        "placeholder": "codex"
+      },
+      {
+        "key": "maxReviewRounds",
+        "title": "Review rounds",
+        "type": "integer",
+        "default": 2,
+        "minimum": 1,
+        "maximum": 5
+      },
+      {
+        "key": "planApproval",
+        "title": "Approve the plan before lanes start",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "prApproval",
+        "title": "Approve before the PR is opened",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "prDraft",
+        "title": "Open the PR as a draft",
+        "type": "boolean",
+        "default": true
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "intake",
+        "text": "Intake",
+        "icon": "bot",
+        "tooltip": "Intake Factory",
+        "command": "intake.status"
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "intake-factory",
+        "url": "http://127.0.0.1:47713/mcp"
+      }
+    ]
+  }
+}
