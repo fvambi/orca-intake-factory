@@ -191,7 +191,7 @@ npm run types                    # refresh and stage the committed Orca typings 
 orca plugin dev watch .          # load into Orca; needs your approval of the access it asks for
 ```
 
-CI runs `lint`, `typecheck` and `npm run test:ci` on every push and pull request. `test:ci` runs the pure tests in `src/factory/*.test.ts` on plain Node through a small `orca/testing` shim in `scripts/ci/`. Tests that need Orca's test harness, such as the worker tests in `src/worker.test.ts`, live outside `src/factory/` and run only locally with `npm test`: run it before you push.
+CI runs `lint`, `typecheck` and `npm run test:ci` on every push and pull request. `test:ci` runs the pure tests (`src/factory/*.test.ts` and the `src/*.test.ts` files that do not use the harness) on plain Node through a small `orca/testing` shim in `scripts/ci/`. Tests that need Orca's test harness, such as `src/worker.test.ts`, run only locally with `npm test`: run it before you push.
 
 Agent instructions, the code style and the release steps are in [AGENTS.md](AGENTS.md).
 
