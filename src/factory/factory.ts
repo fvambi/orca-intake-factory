@@ -3,6 +3,7 @@ import { builtinDetectors } from './detectors.ts'
 import { builtinPacks } from './packs.ts'
 import { renderBrief } from './brief.ts'
 import { questionKey } from './decisions.ts'
+import { starterPack } from './starters.ts'
 import type { Detector, IntakeBrief, IntakeKind, IntakeOptions, Profile, Question, QuestionPack, Snapshot } from './types.ts'
 
 /** How many settled decisions a brief lists, newest kept. */
@@ -15,7 +16,8 @@ export type IntakeFactory = {
   registerDetector(detector: Detector): IntakeFactory
   registerPack(pack: QuestionPack): IntakeFactory
   profile(snapshot: Snapshot): Profile
-  packsFor(kind: IntakeKind, profile: Profile): QuestionPack[]
+  /** With `starterKit` on, project intakes also get the starter kit pack for the detected stack. */
+  packsFor(kind: IntakeKind, profile: Profile, options?: { starterKit?: boolean }): QuestionPack[]
   build(kind: IntakeKind, snapshot: Snapshot, options: IntakeOptions): IntakeBrief
 }
 
@@ -47,9 +49,10 @@ export function createIntakeFactory(seed: { detectors?: Detector[]; packs?: Ques
       const meaningful = [...snapshot.entries].filter((e) => !SCAFFOLDING.test(e))
       return { root: snapshot.root, isEmpty: meaningful.length === 0, signals: [...seen.values()] }
     },
-    packsFor(kind, profile) {
+    packsFor(kind, profile, options) {
       const ids = new Set(profile.signals.map((s) => s.id))
-      return [...packs.values()]
+      const starter = kind === 'project' && options?.starterKit ? [starterPack([...ids])] : []
+      return [...packs.values(), ...starter]
         .filter((p) => p.kinds.includes(kind))
         .filter((p) => !p.when?.length || p.when.some((id) => ids.has(id)))
         .filter((p) => !p.unless?.some((id) => ids.has(id)))
@@ -61,7 +64,7 @@ export function createIntakeFactory(seed: { detectors?: Detector[]; packs?: Ques
       // A per-request question (this feature's scope, say) is asked every time, whatever was recorded.
       const perRequest = new Set([...packs.values()].flatMap((p) => p.questions.filter((q) => q.perRequest).map((q) => questionKey(p, q))))
       const open = factory
-        .packsFor(kind, profile)
+        .packsFor(kind, profile, options)
         .map((p) => ({ ...p, questions: p.questions.filter((q) => q.perRequest || !log.has(questionKey(p, q))) }))
         .filter((p) => p.questions.length)
       const settled = [...log.values()].filter((d) => !perRequest.has(d.id)).slice(-MAX_SETTLED)

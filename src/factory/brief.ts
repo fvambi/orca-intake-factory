@@ -1,6 +1,7 @@
 // Turns a profile and its question packs into instructions an agent follows.
 import { renderPipeline } from './pipeline.ts'
 import { decisionsPath, questionKey } from './decisions.ts'
+import { renderStarterKit } from './starters.ts'
 import type { DecisionEntry, IntakeKind, IntakeOptions, Profile, QuestionPack } from './types.ts'
 
 const full = (o: IntakeOptions) => o.pipeline === 'full'
@@ -96,7 +97,7 @@ ${askRules(options)}
 
 ## Topics to settle
 
-${renderPacks(packs)}${renderSettled(settled)}
+${renderPacks(packs)}${renderSettled(settled)}${kind === 'project' && options.starterKit ? `\n\n${renderStarterKit(profile.signals.map((s) => s.id))}` : ''}
 ${full(options) ? `\n${renderPipeline(kind, options)}` : ''}`
 }
 

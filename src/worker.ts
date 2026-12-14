@@ -112,7 +112,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   const compactBrief = (kind: IntakeKind, w: Workspace | null, s: Settings) => (budget: number) => {
     const snapshot = unknownSnapshot()
     const factory = factoryFor(snapshot, s)
-    return renderCompactBrief(kind, factory.packsFor(kind, factory.profile(snapshot)), { ...s, path: w?.path }, budget)
+    return renderCompactBrief(kind, factory.packsFor(kind, factory.profile(snapshot), s), { ...s, path: w?.path }, budget)
   }
 
   /**
@@ -126,7 +126,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const profile = factory.profile(snapshot)
     const dir = kitDir(w.id)
     const kit: Kit = { protocol: join(dir, 'protocol.md'), project: join(dir, 'project-intake.md'), feature: join(dir, 'feature-intake.md') }
-    writeFileSync(kit.protocol, renderSessionProtocol(profile, factory.packsFor('project', profile), factory.packsFor('feature', profile), s), 'utf8')
+    writeFileSync(kit.protocol, renderSessionProtocol(profile, factory.packsFor('project', profile, s), factory.packsFor('feature', profile, s), s), 'utf8')
     writeFileSync(kit.project, factory.build('project', snapshot, briefOptions(snapshot, s)).markdown, 'utf8')
     writeFileSync(kit.feature, factory.build('feature', snapshot, briefOptions(snapshot, s)).markdown, 'utf8')
     return kit
