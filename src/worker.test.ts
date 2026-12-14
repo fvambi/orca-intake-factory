@@ -1,61 +1,14 @@
 // Runs the hooks and commands as Orca would, against real folders on disk.
-import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
-import * as main from './worker'
+import { afterEach, assert, test } from 'orca/testing'
+import { readFileSync } from 'node:fs'
 import { handleRpc } from './mcp'
 import { intakeTools, mcpInstructions } from './agent-mcp'
 import { createRoleRegistry } from './factory/roles'
 import { DEFAULTS } from './settings'
-
 import { shellQuote, splitPrompt } from './command'
+import { cleanup, folder, hookWorkspaceId, mount } from './test-kit'
 
-main.runtime.mcpPort = 0
-main.runtime.now = () => Date.UTC(2026, 11, 14, 12, 0, 0)
-
-const CAPS = ['workspace:read', 'agent:launch', 'settings:own', 'storage:own', 'notifications:show', 'agent:read']
-const HOOKS = ['agent.launch.before', 'agent.prompt.before']
-const COMMANDS = ['intake.project', 'intake.feature', 'intake.status']
-
-let counter = 0
-const created: string[] = []
-afterEach(() => {
-  for (const dir of created.splice(0)) rmSync(dir, { recursive: true, force: true })
-  rmSync(join(tmpdir(), 'orca-intake-factory', 'identity_wt2_local_intake-factory-test'), { recursive: true, force: true })
-})
-const folder = (files: Record<string, string>): string => {
-  const dir = join(tmpdir(), `intake-factory-test-${Date.now()}-${counter++}`)
-  created.push(dir)
-  mkdirSync(dir, { recursive: true })
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text, 'utf8')
-  return dir
-}
-
-// Real Orca ids: workspace.list rows use `identity:…`, hooks and readContext `<projectId>::<path>`.
-let hookWorkspaceId = ''
-const LIST_ID = 'identity:wt2:local:intake-factory-test'
-
-const mount = (path: string, settings: Record<string, unknown> = {}, hostId = 'local') => {
-  hookWorkspaceId = `p1::${path}`
-  return mountWorker(main, {
-    hooks: HOOKS,
-    commands: COMMANDS,
-    host: mockHost({
-      capabilities: CAPS,
-      settings: settings as never,
-      results: {
-        'workspace.list': {
-          workspaces: [{ id: LIST_ID, kind: 'worktree', name: 'app', project: 'app', projectId: 'p1', path, branch: 'main', hostId }],
-          truncated: false
-        },
-        'workspace.readContext': { workspaceId: hookWorkspaceId, branch: 'main', displayName: 'app', terminals: [] },
-        'agent.launch': { terminalId: 't9' },
-        'agents.list': { agents: [] }
-      }
-    })
-  })
-}
+afterEach(cleanup)
 
 /** A launch as Orca sends it: flags, then the launch prompt (if any) after `'--'`. */
 const launch = (agent: string, terminalId = 't1', launchPrompt?: string) => ({
@@ -314,117 +267,4 @@ test('intake_brief reads only the Orca workspace that holds the path', async () 
   const outside = (await worker.request('mcp.call', { name: 'intake_brief', args: { kind: 'project', workspace_path: '/etc' } })) as string
   assert.match(outside, /in `the current workspace`/)
   await worker.deactivate()
-})
-
-const call = (worker: { request(name: string, input?: never): Promise<unknown> }, name: string, args: Record<string, unknown>) =>
-  worker.request('mcp.call', { name, args } as never) as Promise<string>
-
-test('record_decisions writes the git-excluded decisions file, and the next brief skips what it settled', async () => {
-  const path = folder({ 'go.mod': 'module x' })
-  mkdirSync(join(path, '.git', 'info'), { recursive: true })
-  const worker = await mount(path)
-  const decisions = [{ id: 'stack.api.contract', question: 'API style?', answer: 'REST, versioned under /v1' }]
-  const answer = await call(worker, 'record_decisions', { workspace_path: path, kind: 'feature', request: 'Add caching', decisions })
-  assert.equal(answer, `Recorded 1 decision(s) in ${path}/.intake-factory/decisions.md.`)
-  assert.equal(
-    readFileSync(join(path, '.intake-factory', 'decisions.md'), 'utf8'),
-    '# Decisions (Intake Factory)\n\n## 2026-12-14 feature: Add caching\n\n- [stack.api.contract] API style? → REST, versioned under /v1\n'
-  )
-  assert.equal(readFileSync(join(path, '.git', 'info', 'exclude'), 'utf8'), '.intake-factory/\n')
-  const brief = await call(worker, 'intake_brief', { kind: 'feature', workspace_path: path })
-  assert.ok(!brief.includes('`stack.api.contract` API style and contract'))
-  assert.match(brief, /- `stack\.api\.contract` API style\? → \*\*REST, versioned under \/v1\*\* _\(2026-12-14\)_/)
-  await worker.deactivate()
-})
-
-test('record_decisions writes into a shared decision log folder, and refuses to leave the workspace', async () => {
-  const path = folder({})
-  const worker = await mount(path, { decisionLog: 'docs/intake' })
-  const decisions = [{ id: 'adhoc.x', question: 'Q?', answer: 'A' }]
-  await call(worker, 'record_decisions', { workspace_path: path, kind: 'project', decisions })
-  assert.equal(readFileSync(join(path, 'docs', 'intake', 'decisions.md'), 'utf8'), '# Decisions (Intake Factory)\n\n## 2026-12-14 project\n\n- [adhoc.x] Q? → A\n')
-  await worker.deactivate()
-  const escaping = await mount(path, { decisionLog: '../elsewhere' })
-  const answer = await call(escaping, 'record_decisions', { workspace_path: path, kind: 'project', decisions })
-  assert.match(answer, /^Intake Factory did not write in `[^`]+`: The decision log folder "\.\.\/elsewhere" is outside the workspace\. Append this to `\.\.\/elsewhere\/decisions\.md`/)
-  await escaping.deactivate()
-})
-
-test('a git folder Orca does not know is read and written; a remote workspace gets the Markdown back', async () => {
-  const other = folder({ 'Cargo.toml': '[package]' })
-  mkdirSync(join(other, '.git'), { recursive: true })
-  const worker = await mount(folder({}))
-  assert.match(await call(worker, 'intake_brief', { kind: 'feature', workspace_path: other }), /- language: Rust/)
-  await worker.deactivate()
-  const remote = await mount('/home/me/app', {}, 'ssh:box')
-  const decisions = [{ id: 'adhoc.x', question: 'Q?', answer: 'A' }]
-  assert.equal(
-    await call(remote, 'record_decisions', { workspace_path: '/home/me/app', kind: 'feature', decisions }),
-    'Intake Factory did not write in `/home/me/app`: it is not a folder on this machine. Append this to `.intake-factory/decisions.md` in your workspace yourself, creating the file if needed:\n\n## 2026-12-14 feature\n\n- [adhoc.x] Q? → A\n'
-  )
-  await remote.deactivate()
-})
-
-const NOW = Date.UTC(2026, 11, 14, 12, 0, 0)
-const at = (minutes: number) => (main.runtime.now = () => NOW + minutes * 60_000)
-
-test('run_status stores the run, drives the status bar, and returns the PR summary at phase pr', async () => {
-  at(0)
-  const path = folder({})
-  const worker = await mount(path, { maxLanes: 1 })
-  const first = await call(worker, 'run_status', { workspace_path: `${path}/src`, slug: 'demo', phase: 'lanes', lanes_total: 2, lanes_done: 1, agent: 'codex' })
-  assert.equal(
-    first,
-    `Run \`demo\` in ${path}: Lanes 1/2 (lanes 1/2, review round 0).\n\nBudget warnings:\n- The plan has 2 lanes, over the limit of 1: re-plan into fewer lanes or get the person's ok.`
-  )
-  const stored = worker.host.data().storage.runs as { key: string; agent: string; workspaceId: string }[]
-  assert.deepEqual(stored.map((r) => [r.key, r.agent, r.workspaceId]), [[`${path}#demo`, 'codex', LIST_ID]])
-  const bars = worker.host.callsOf('statusBar.update') as { text: string; icon: string }[]
-  assert.deepEqual([bars.at(-1)?.text, bars.at(-1)?.icon], ['Intake · demo: Lanes 1/2', 'activity'])
-  const notes = worker.host.callsOf('notifications.show') as { title: string }[]
-  assert.deepEqual(notes.map((n) => n.title), ['Intake Factory: demo is over budget'])
-  at(30)
-  const pr = await call(worker, 'run_status', { workspace_path: path, slug: 'demo', phase: 'pr', lanes_done: 2 })
-  assert.match(pr, /Paste this at the end of the PR body:\n\n### Intake Factory run\n\n- Duration: 30m\n- Lanes: 2\/2/)
-  assert.equal(worker.host.callsOf('notifications.show').length, 1)
-  const bad = call(worker, 'run_status', { workspace_path: path, slug: 'demo', phase: 'plan' })
-  await assert.rejects(bad, /A run cannot go back from pr to plan\./)
-  await worker.deactivate()
-  at(0)
-})
-
-test('intake.status lists active runs and flags a run whose conductor is gone', async () => {
-  at(0)
-  const path = folder({})
-  const worker = await mount(path)
-  await call(worker, 'run_status', { workspace_path: path, slug: 'demo', phase: 'lanes', lanes_total: 2 })
-  at(1)
-  assert.equal(await worker.command('intake.status'), `Intake Factory is on; pipeline full.\nMCP server: intake-factory at http://127.0.0.1:47713/mcp\nActive runs:\n- demo in ${path}: Lanes 0/2, lanes 0/2, review round 0, 1m old`)
-  at(3)
-  assert.match(String(await worker.command('intake.status')), /- demo in .+: Lanes 0\/2, lanes 0\/2, review round 0, 3m old, stalled: run Intake Factory: Resume$/)
-  const bars = worker.host.callsOf('statusBar.update') as { text: string; icon: string }[]
-  assert.deepEqual([bars.at(-1)?.text, bars.at(-1)?.icon], ['Intake · demo: stalled', 'warning'])
-  const notes = worker.host.callsOf('notifications.show') as { title: string }[]
-  assert.deepEqual(notes.map((n) => n.title), ['Intake Factory: demo has stalled'])
-  await worker.command('intake.status')
-  assert.equal(worker.host.callsOf('notifications.show').length, 1)
-  await worker.deactivate()
-  at(0)
-})
-
-test('a run at a gate, or during the intake, is never stalled by time alone', async () => {
-  at(0)
-  const path = folder({})
-  const worker = await mount(path)
-  worker.host.respond('agents.list', { agents: [{ terminalId: 't1', title: 'claude', agent: 'claude', state: 'done', stateStartedAt: NOW }] })
-  await call(worker, 'run_status', { workspace_path: path, slug: 'a', phase: 'plan-gate' })
-  await call(worker, 'run_status', { workspace_path: path, slug: 'b', phase: 'intake' })
-  await call(worker, 'run_status', { workspace_path: path, slug: 'c', phase: 'lanes' })
-  at(25)
-  const status = String(await worker.command('intake.status'))
-  assert.match(status, /- a in .+: waiting for you, lanes 0\/0, review round 0, 25m old\n/)
-  assert.match(status, /- b in .+: Intake, lanes 0\/0, review round 0, 25m old\n/)
-  assert.match(status, /- c in .+: Lanes 0\/0, lanes 0\/0, review round 0, 25m old, stalled: run Intake Factory: Resume$/)
-  await worker.deactivate()
-  at(0)
 })
