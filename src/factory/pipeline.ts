@@ -26,7 +26,11 @@ const plan: Phase = {
 3. Write \`plan.md\` there: goal, the intake decisions, architecture, **Contracts** (every interface, type, schema, route, event or config key more than one lane touches, with its exact shape), and a **Lanes** table: id, title, scope, owned paths, depends on, acceptance criteria and the evidence that proves them.
    - Split by ownership: no two lanes may edit the same file. Shared code goes to one owner; the others depend on it.
    - ${kind === 'project' ? `A new project starts with a \`foundation\` lane (${o.starterKit ? 'the scaffold, the starter kit items the person chose: CI, lint and format, tests, AGENTS.md, .editorconfig; and the contracts in code' : 'scaffold, tooling, CI, the contracts in code'}); every other lane depends on it.` : 'Put the contracts that must exist in code first into an early lane the others depend on.'}
-   - Small work is one lane. Never plan more lanes than the work has independent parts.
+   - Small work is one lane. Never plan more lanes than the work has independent parts, and at most ${o.maxLanes} in all; more needs the person's explicit ok.${
+     o.maxRunMinutes > 0
+       ? `\n   - The run has a budget of ${o.maxRunMinutes} minutes from the start of the intake: plan work that fits. When \`run_status\` says it is spent, start no new lanes; finish what runs and go to the PR gate.`
+       : ''
+   }
 4. Write \`board.md\` beside it: a roster table (lane, task id, dispatch id, branch, owned paths, status, last note), a Contracts log and a Decisions log. Keep it current: it is how the agents know what the others are doing.
 5. ${o.planApproval ? '**Gate:** call `run_status` with `phase: "plan-gate"` and `lanes_total`, show the person the plan (lanes, contracts, order) and wait for their approval. Apply their changes before you go on.' : 'Call `run_status` with `lanes_total`, show the person the plan in a short summary, then go on.'}`
 }

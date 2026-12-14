@@ -72,6 +72,16 @@ test('role tags round-trip, and placeholder examples are not tags', () => {
   assert.equal(parseTag('[intake-factory role=reviewer run=r board=/b focus=<focus>]'), null)
 })
 
+test('the plan states the lane cap, and the time budget when there is one', () => {
+  const capped = renderPipeline('feature', { ...DEFAULT_PIPELINE, maxLanes: 3 })
+  assert.match(capped, /and at most 3 in all; more needs the person's explicit ok\./)
+  assert.ok(!capped.includes('budget of'))
+  assert.match(
+    renderPipeline('feature', { ...DEFAULT_PIPELINE, maxRunMinutes: 90 }),
+    /   - The run has a budget of 90 minutes from the start of the intake: plan work that fits\. When `run_status` says it is spent, start no new lanes/
+  )
+})
+
 test('a review focus per line starts one reviewer each, taking reviewer agents in turn', () => {
   const text = renderPipeline('feature', { ...DEFAULT_PIPELINE, reviewFocus: 'correctness\n- security\n\ntests', reviewerAgent: 'codex, claude' })
   assert.match(text, /   - `\.intake-factory\/<slug>\/review-security\.md` starting with `\[intake-factory role=reviewer run=<run_id> board="<abs path>\/board\.md" focus=security\]`/)
