@@ -9,8 +9,10 @@ import { intakeTools, mcpInstructions } from './agent-mcp'
 import { createRoleRegistry } from './factory/roles'
 import { DEFAULTS } from './settings'
 
-main.runtime.mcpPort = 0
 import { shellQuote, splitPrompt } from './command'
+
+main.runtime.mcpPort = 0
+main.runtime.now = () => Date.UTC(2026, 11, 14, 12, 0, 0)
 
 const CAPS = ['workspace:read', 'agent:launch', 'settings:own']
 const HOOKS = ['agent.launch.before', 'agent.prompt.before']
@@ -34,7 +36,7 @@ const folder = (files: Record<string, string>): string => {
 let hookWorkspaceId = ''
 const LIST_ID = 'identity:wt2:local:intake-factory-test'
 
-const mount = (path: string, settings: Record<string, unknown> = {}) => {
+const mount = (path: string, settings: Record<string, unknown> = {}, hostId = 'local') => {
   hookWorkspaceId = `p1::${path}`
   return mountWorker(main, {
     hooks: HOOKS,
@@ -44,7 +46,7 @@ const mount = (path: string, settings: Record<string, unknown> = {}) => {
       settings: settings as never,
       results: {
         'workspace.list': {
-          workspaces: [{ id: LIST_ID, kind: 'worktree', name: 'app', project: 'app', projectId: 'p1', path, branch: 'main', hostId: 'local' }],
+          workspaces: [{ id: LIST_ID, kind: 'worktree', name: 'app', project: 'app', projectId: 'p1', path, branch: 'main', hostId }],
           truncated: false
         },
         'workspace.readContext': { workspaceId: hookWorkspaceId, branch: 'main', displayName: 'app', terminals: [] },
@@ -223,8 +225,8 @@ test('repo and settings questions join the brief', async () => {
   const worker = await mount(folder({ '.intake-factory.json': repoConfig }), { customFeatureQuestions: '- Does legal need to review it?\n\n' })
   await worker.hooks.fire('agent.launch.before', launch('codex'))
   const file = pointedFile(await rewritten(await worker.hooks.fire('agent.prompt.before', prompt('Implement a webhook integration for Stripe'))))
-  assert.match(file, /\*\*Acme rules\*\*\n  - Which Jira epic is this under\?/)
-  assert.match(file, /\*\*Your standing feature questions\*\*\n  - Does legal need to review it\?/)
+  assert.match(file, /\*\*Acme rules\*\*\n  - `acme\.1` Which Jira epic is this under\?/)
+  assert.match(file, /\*\*Your standing feature questions\*\*\n  - `custom\.feature\.1` Does legal need to review it\?/)
   await worker.deactivate()
 })
 
@@ -278,7 +280,7 @@ test('splitPrompt reads shell-quoted prompts and leaves other commands alone', (
 })
 
 test('the MCP server answers initialize with the protocol and lists its tools', async () => {
-  const tools = intakeTools({ settings: async () => DEFAULTS, roles: createRoleRegistry(), brief: async (kind, path) => `${kind} brief for ${path}` })
+  const tools = intakeTools({ settings: async () => DEFAULTS, roles: createRoleRegistry(), brief: async (kind, path) => `${kind} brief for ${path}`, recordDecisions: async () => 'recorded' })
   const options = { port: 0, name: 'intake-factory', version: '0.1.0', instructions: async () => mcpInstructions(DEFAULTS), tools, log: () => {} }
   const init = (await handleRpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }, options)) as {
     result: { protocolVersion: string; instructions: string; capabilities: unknown }
@@ -289,7 +291,7 @@ test('the MCP server answers initialize with the protocol and lists its tools', 
   assert.match(init.result.instructions, /call `role_protocol` with the tag's values/)
   assert.equal(await handleRpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, options), null)
   const list = (await handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, options)) as { result: { tools: { name: string }[] } }
-  assert.deepEqual(list.result.tools.map((t) => t.name), ['intake_brief', 'role_protocol'])
+  assert.deepEqual(list.result.tools.map((t) => t.name), ['intake_brief', 'record_decisions', 'role_protocol'])
   const call = (await handleRpc(
     { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'intake_brief', arguments: { kind: 'feature', workspace_path: '/w' } } },
     options
@@ -311,4 +313,53 @@ test('intake_brief reads only the Orca workspace that holds the path', async () 
   const outside = (await worker.request('mcp.call', { name: 'intake_brief', args: { kind: 'project', workspace_path: '/etc' } })) as string
   assert.match(outside, /in `the current workspace`/)
   await worker.deactivate()
+})
+
+const call = (worker: { request(name: string, input?: never): Promise<unknown> }, name: string, args: Record<string, unknown>) =>
+  worker.request('mcp.call', { name, args } as never) as Promise<string>
+
+test('record_decisions writes the git-excluded decisions file, and the next brief skips what it settled', async () => {
+  const path = folder({ 'go.mod': 'module x' })
+  mkdirSync(join(path, '.git', 'info'), { recursive: true })
+  const worker = await mount(path)
+  const decisions = [{ id: 'stack.api.contract', question: 'API style?', answer: 'REST, versioned under /v1' }]
+  const answer = await call(worker, 'record_decisions', { workspace_path: path, kind: 'feature', request: 'Add caching', decisions })
+  assert.equal(answer, `Recorded 1 decision(s) in ${path}/.intake-factory/decisions.md.`)
+  assert.equal(
+    readFileSync(join(path, '.intake-factory', 'decisions.md'), 'utf8'),
+    '# Decisions (Intake Factory)\n\n## 2026-12-14 feature: Add caching\n\n- [stack.api.contract] API style? → REST, versioned under /v1\n'
+  )
+  assert.equal(readFileSync(join(path, '.git', 'info', 'exclude'), 'utf8'), '.intake-factory/\n')
+  const brief = await call(worker, 'intake_brief', { kind: 'feature', workspace_path: path })
+  assert.ok(!brief.includes('`stack.api.contract` API style and contract'))
+  assert.match(brief, /- `stack\.api\.contract` API style\? → \*\*REST, versioned under \/v1\*\* _\(2026-12-14\)_/)
+  await worker.deactivate()
+})
+
+test('record_decisions writes into a shared decision log folder, and refuses to leave the workspace', async () => {
+  const path = folder({})
+  const worker = await mount(path, { decisionLog: 'docs/intake' })
+  const decisions = [{ id: 'adhoc.x', question: 'Q?', answer: 'A' }]
+  await call(worker, 'record_decisions', { workspace_path: path, kind: 'project', decisions })
+  assert.equal(readFileSync(join(path, 'docs', 'intake', 'decisions.md'), 'utf8'), '# Decisions (Intake Factory)\n\n## 2026-12-14 project\n\n- [adhoc.x] Q? → A\n')
+  await worker.deactivate()
+  const escaping = await mount(path, { decisionLog: '../elsewhere' })
+  const answer = await call(escaping, 'record_decisions', { workspace_path: path, kind: 'project', decisions })
+  assert.match(answer, /^Intake Factory did not write in `[^`]+`: The decision log folder "\.\.\/elsewhere" is outside the workspace\. Append this to `\.\.\/elsewhere\/decisions\.md`/)
+  await escaping.deactivate()
+})
+
+test('a git folder Orca does not know is read and written; a remote workspace gets the Markdown back', async () => {
+  const other = folder({ 'Cargo.toml': '[package]' })
+  mkdirSync(join(other, '.git'), { recursive: true })
+  const worker = await mount(folder({}))
+  assert.match(await call(worker, 'intake_brief', { kind: 'feature', workspace_path: other }), /- language: Rust/)
+  await worker.deactivate()
+  const remote = await mount('/home/me/app', {}, 'ssh:box')
+  const decisions = [{ id: 'adhoc.x', question: 'Q?', answer: 'A' }]
+  assert.equal(
+    await call(remote, 'record_decisions', { workspace_path: '/home/me/app', kind: 'feature', decisions }),
+    'Intake Factory did not write in `/home/me/app`: it is not a folder on this machine. Append this to `.intake-factory/decisions.md` in your workspace yourself, creating the file if needed:\n\n## 2026-12-14 feature\n\n- [adhoc.x] Q? → A\n'
+  )
+  await remote.deactivate()
 })

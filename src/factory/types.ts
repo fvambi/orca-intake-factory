@@ -90,7 +90,8 @@ export type IntakeOptions = PipelineOptions & {
   decisions?: DecisionLog
 }
 
-export type DecisionLog = ReadonlyMap<string, { id: string; question: string; answer: string; date: string; source: string }>
+export type DecisionEntry = { id: string; question: string; answer: string; date: string; source: string }
+export type DecisionLog = ReadonlyMap<string, DecisionEntry>
 
 /** Who a worker is, as the conductor writes it at the top of a task spec. */
 export type RoleTag = {
@@ -119,6 +120,9 @@ export type Phase = {
 export type IntakeBrief = {
   kind: IntakeKind
   profile: Profile
+  /** The questions still open: settled ones are dropped. */
   packs: QuestionPack[]
+  /** Recorded decisions the brief lists as settled. */
+  settled: DecisionEntry[]
   markdown: string
 }

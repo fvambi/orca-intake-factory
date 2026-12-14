@@ -1,6 +1,7 @@
 // Turns a profile and its question packs into instructions an agent follows.
 import { renderPipeline } from './pipeline.ts'
-import type { IntakeKind, IntakeOptions, Profile, QuestionPack } from './types.ts'
+import { decisionsPath, questionKey } from './decisions.ts'
+import type { DecisionEntry, IntakeKind, IntakeOptions, Profile, QuestionPack } from './types.ts'
 
 const full = (o: IntakeOptions) => o.pipeline === 'full'
 
@@ -26,11 +27,14 @@ const renderPacks = (packs: QuestionPack[]): string =>
       const lines = pack.questions.map((q) => {
         const options = q.options?.length ? ` _(options: ${q.options.join(' / ')})_` : ''
         const why = q.why ? `\n     - why: ${q.why}` : ''
-        return `  - ${q.text}${options}${why}`
+        return `  - \`${questionKey(pack, q)}\` ${q.text}${options}${why}`
       })
       return `- **${pack.title}**\n${lines.join('\n')}`
     })
     .join('\n')
+
+const recordRule = (options: IntakeOptions): string =>
+  `- After the go-ahead, call the \`record_decisions\` tool (Intake Factory MCP server) with \`workspace_path\`, \`kind\`, \`request\` and every question you settled as \`{ id, question, answer }\`: the id shown next to each question, or \`adhoc.<slug>\` for a question you added. Later intakes skip what is recorded. Without the tool, append the decisions to \`${decisionsPath(options.decisionLog)}\` yourself under a \`## <date> <kind>: <request>\` heading, one \`- [<id>] <question> → <answer>\` line each.`
 
 const askRules = (options: IntakeOptions): string =>
   [
@@ -39,8 +43,9 @@ const askRules = (options: IntakeOptions): string =>
     '- Use your structured question tool when you have one (for example AskUserQuestion); otherwise send a numbered list and stop.',
     '- **Wait for the answers.** Do not create, edit or delete files, install packages or run generators before the person has answered.',
     '- If an answer opens a new decision, ask one short follow-up round. Then summarise the decisions as a plan and ask for a go-ahead.',
+    recordRule(options),
     options.decisionLog
-      ? `- After the go-ahead, record the questions, answers and plan in \`${options.decisionLog}\` (one dated Markdown file per intake) before you start building.`
+      ? `- Then save the plan in \`${options.decisionLog}\` (one dated Markdown file per intake) before you start building.`
       : full(options)
         ? '- After the go-ahead, deliver through the pipeline.'
         : '- After the go-ahead, implement following the agreed plan.'
@@ -57,7 +62,14 @@ const ANALYSE: Record<IntakeKind, string> = {
   ].join('\n')
 }
 
-export function renderBrief(kind: IntakeKind, profile: Profile, packs: QuestionPack[], options: IntakeOptions): string {
+const renderSettled = (settled: DecisionEntry[]): string =>
+  settled.length
+    ? `\n\n## Already settled\n\nEarlier intakes decided these; do not ask them again unless the request changes them.\n\n${settled
+        .map((d) => `- \`${d.id}\` ${d.question} → **${d.answer}**${d.date ? ` _(${d.date})_` : ''}`)
+        .join('\n')}`
+    : ''
+
+export function renderBrief(kind: IntakeKind, profile: Profile, packs: QuestionPack[], options: IntakeOptions, settled: DecisionEntry[] = []): string {
   const heading = kind === 'project' ? 'Project setup intake' : 'Feature intake'
   const request = options.request?.trim() ? `\n\n## Request\n\n${options.request.trim()}` : ''
   return `# ${heading} (Intake Factory)
@@ -79,7 +91,7 @@ ${askRules(options)}
 
 ## Topics to settle
 
-${renderPacks(packs)}
+${renderPacks(packs)}${renderSettled(settled)}
 ${full(options) ? `\n${renderPipeline(kind, options)}` : ''}`
 }
 

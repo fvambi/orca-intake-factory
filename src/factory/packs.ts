@@ -49,22 +49,23 @@ const featureBase: QuestionPack = {
   kinds: ['feature'],
   order: 0,
   questions: [
-    { id: 'outcome', text: 'What problem does this feature solve, and how will you know it works (acceptance criteria)?' },
-    { id: 'users', text: 'Who uses it, and through which entry point (UI screen, API endpoint, command, job)?' },
-    { id: 'scope', text: 'What is explicitly out of scope for this change?' },
+    { id: 'outcome', text: 'What problem does this feature solve, and how will you know it works (acceptance criteria)?', perRequest: true },
+    { id: 'users', text: 'Who uses it, and through which entry point (UI screen, API endpoint, command, job)?', perRequest: true },
+    { id: 'scope', text: 'What is explicitly out of scope for this change?', perRequest: true },
     {
       id: 'fit',
       text: 'I found these existing patterns in the code; should the feature follow them or deliberately differ?',
-      why: 'Ask this with the concrete modules and patterns you found named in the question.'
+      why: 'Ask this with the concrete modules and patterns you found named in the question.',
+      perRequest: true
     },
-    { id: 'data', text: 'Does it change the data model, a public API or a contract other code depends on?' },
-    { id: 'edges', text: 'Which edge cases, errors, permissions or limits matter?' },
+    { id: 'data', text: 'Does it change the data model, a public API or a contract other code depends on?', perRequest: true },
+    { id: 'edges', text: 'Which edge cases, errors, permissions or limits matter?', perRequest: true },
     {
       id: 'tests',
       text: 'How should it be verified: which tests, and is manual QA expected?',
       options: ['Follow the existing test style', 'Add e2e coverage', 'Tests first (TDD)', 'No new tests']
     },
-    { id: 'delivery', text: 'Any rollout needs: feature flag, migration plan, docs, changelog?' }
+    { id: 'delivery', text: 'Any rollout needs: feature flag, migration plan, docs, changelog?', perRequest: true }
   ]
 }
 
@@ -102,7 +103,7 @@ export const builtinPacks: QuestionPack[] = [
   ]),
   stack('stack.api', 'Backend API', ['express', 'fastify', 'nestjs', 'django', 'fastapi', 'flask', 'laravel', 'symfony', 'go', 'rust'], ['feature'], [
     { id: 'contract', text: 'API style and contract (REST, GraphQL, RPC)? Versioning and backwards compatibility?' },
-    { id: 'perf', text: 'Expected load, latency or pagination limits for this endpoint?' }
+    { id: 'perf', text: 'Expected load, latency or pagination limits for this endpoint?', perRequest: true }
   ]),
   stack('stack.mobile', 'Mobile', ['react-native', 'flutter', 'swift'], ['project', 'feature'], [
     { id: 'platforms', text: 'Which platforms and minimum OS versions?' },
@@ -112,6 +113,6 @@ export const builtinPacks: QuestionPack[] = [
     { id: 'dev', text: 'Should local development run in Docker, or only production?' }
   ]),
   stack('stack.monorepo', 'Monorepo', ['monorepo'], ['project', 'feature'], [
-    { id: 'package', text: 'Which package(s) does this belong in, or should it be a new one?' }
+    { id: 'package', text: 'Which package(s) does this belong in, or should it be a new one?', perRequest: true }
   ])
 ]

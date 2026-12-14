@@ -2,6 +2,7 @@
 import type { McpTool } from './mcp.ts'
 import type { RoleRegistry } from './factory/roles.ts'
 import type { IntakeKind } from './factory/types.ts'
+import { parseDecisionList, type Decision } from './factory/decisions.ts'
 import type { Settings } from './settings.ts'
 
 export const MCP_PORT = 47713
@@ -27,12 +28,21 @@ export type IntakeToolDeps = {
   settings(): Promise<Settings>
   /** The brief for the workspace that holds `path`, or an error when Orca knows no such workspace. */
   brief(kind: IntakeKind, path: string, request: string | undefined, s: Settings): Promise<string>
+  /** Appends to the workspace's decisions file; returns where, or the Markdown to append when it cannot write. */
+  recordDecisions(input: { path: string; kind: IntakeKind; request?: string; decisions: Decision[] }, s: Settings): Promise<string>
   roles: RoleRegistry
 }
 
 const text = (value: unknown, field: string): string => {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`${field} is required`)
   return value.trim()
+}
+
+const optional = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
+
+const intakeKind = (value: unknown): IntakeKind => {
+  if (value === 'project' || value === 'feature') return value
+  throw new Error('kind must be "project" or "feature"')
 }
 
 export function intakeTools(deps: IntakeToolDeps): McpTool[] {
@@ -51,10 +61,39 @@ export function intakeTools(deps: IntakeToolDeps): McpTool[] {
         required: ['kind', 'workspace_path']
       },
       async call(args) {
-        const kind = args.kind === 'project' ? 'project' : args.kind === 'feature' ? 'feature' : null
-        if (!kind) throw new Error('kind must be "project" or "feature"')
-        const request = typeof args.request === 'string' ? args.request : undefined
-        return deps.brief(kind, text(args.workspace_path, 'workspace_path'), request, await deps.settings())
+        return deps.brief(intakeKind(args.kind), text(args.workspace_path, 'workspace_path'), optional(args.request), await deps.settings())
+      }
+    },
+    {
+      name: 'record_decisions',
+      description:
+        "Records the decisions of an intake after the person's go-ahead, so later intakes in this workspace don't ask them again. Returns the file it wrote, or the Markdown for you to append when the plugin cannot write there.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          workspace_path: { type: 'string', description: 'Absolute path of your workspace.' },
+          kind: { type: 'string', enum: ['project', 'feature'] },
+          request: { type: 'string', description: "The person's request, in their words." },
+          decisions: {
+            type: 'array',
+            description: 'Every question you settled: the id shown next to it in the brief, or adhoc.<slug> for one you added.',
+            items: {
+              type: 'object',
+              properties: { id: { type: 'string' }, question: { type: 'string' }, answer: { type: 'string' } },
+              required: ['id', 'question', 'answer']
+            }
+          }
+        },
+        required: ['workspace_path', 'kind', 'decisions']
+      },
+      async call(args) {
+        const input = {
+          path: text(args.workspace_path, 'workspace_path'),
+          kind: intakeKind(args.kind),
+          request: optional(args.request),
+          decisions: parseDecisionList(args.decisions)
+        }
+        return deps.recordDecisions(input, await deps.settings())
       }
     },
     {

@@ -6,7 +6,9 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createIntakeFactory, packFromLines, packsFromRepoConfig, type IntakeFactory } from './factory/factory.ts'
 import { renderSessionProtocol } from './factory/brief.ts'
-import type { IntakeKind, Snapshot } from './factory/types.ts'
+import type { IntakeKind, IntakeOptions, Snapshot } from './factory/types.ts'
+import { decisionsPath, formatDecisions, parseDecisions } from './factory/decisions.ts'
+import { appendDecisions, isLocal, placeOf, type Place, type Workspace } from './places.ts'
 import { createRoleRegistry, ROLE_HEADING } from './factory/roles.ts'
 import { parseTag } from './factory/tags.ts'
 import { classifyPrompt, OPT_OUT } from './classify.ts'
@@ -21,10 +23,7 @@ export const REPO_CONFIG = '.intake-factory.json'
 
 const roles = createRoleRegistry()
 
-type Workspace = { id: string; path: string; hostId: string | null }
 type Kit = { protocol: string; project: string; feature: string }
-
-const WSL = /^(\\\\wsl\.localhost\\|\\\\wsl\$\\|\/\/wsl\.localhost\/)/i
 
 /** Agents whose CLI takes `--append-system-prompt`. */
 const SYSTEM_PROMPT_AGENTS = new Set(['claude'])
@@ -32,8 +31,8 @@ const SYSTEM_PROMPT_AGENTS = new Set(['claude'])
 
 let mcp: { close(): void } | null = null
 
-/** Tests set `mcpPort` to 0 so mounting the worker starts no server. */
-export const runtime = { mcpPort: MCP_PORT }
+/** Tests set `mcpPort` to 0 so mounting the worker starts no server, and pin the clock. */
+export const runtime = { mcpPort: MCP_PORT, now: () => Date.now() }
 
 export function deactivate(): void {
   mcp?.close()
@@ -78,26 +77,30 @@ export default function activate(orca: OrcaWorkerApi): void {
     return findWorkspace(context.workspaceId)
   }
 
-  /** The plugin reads files on this machine only: remote and WSL workspaces get an uninspected brief. */
-  const isLocal = (w: Workspace | null): w is Workspace =>
-    !!w && (w.hostId === 'local' || w.hostId === null) && !WSL.test(w.path) && process.platform !== 'win32'
-
   const factoryFor = (snapshot: Snapshot, s: Settings): IntakeFactory => {
     const factory = createIntakeFactory()
     for (const pack of packsFromRepoConfig(snapshot.read(REPO_CONFIG))) factory.registerPack(pack)
     const project = packFromLines('custom.project', 'Your standing project questions', ['project'], s.customProjectQuestions)
-    const feature = packFromLines('custom.feature', 'Your standing feature questions', ['feature'], s.customFeatureQuestions)
+    const feature = packFromLines('custom.feature', 'Your standing feature questions', ['feature'], s.customFeatureQuestions, true)
     if (project) factory.registerPack(project)
     if (feature) factory.registerPack(feature)
     return factory
   }
 
-  const snapshotOf = (w: Workspace | null) => (isLocal(w) ? readSnapshot(w.path) : unknownSnapshot())
+  const snapshotAt = (root: string | null) => (root ? readSnapshot(root) : unknownSnapshot())
+  const snapshotOf = (w: Workspace | null) => snapshotAt(isLocal(w) ? w.path : null)
+
+  /** Brief options with the decisions earlier intakes recorded in the folder. */
+  const briefOptions = (snapshot: Snapshot, s: Settings, extra: Pick<IntakeOptions, 'request'> = {}): IntakeOptions => ({
+    ...s,
+    ...extra,
+    decisions: parseDecisions(snapshot.read(decisionsPath(s.decisionLog)))
+  })
 
   /** The full brief, inline: for remote workspaces, whose agents cannot read files on this machine. */
   const inlineBrief = (kind: IntakeKind, w: Workspace | null, s: Settings, request?: string) => {
     const snapshot = snapshotOf(w)
-    return factoryFor(snapshot, s).build(kind, snapshot, { ...s, request }).markdown
+    return factoryFor(snapshot, s).build(kind, snapshot, briefOptions(snapshot, s, { request })).markdown
   }
 
   /**
@@ -113,8 +116,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     mkdirSync(dir, { recursive: true })
     const kit: Kit = { protocol: join(dir, 'protocol.md'), project: join(dir, 'project-intake.md'), feature: join(dir, 'feature-intake.md') }
     writeFileSync(kit.protocol, renderSessionProtocol(profile, factory.packsFor('project', profile), factory.packsFor('feature', profile), s), 'utf8')
-    writeFileSync(kit.project, factory.build('project', snapshot, s).markdown, 'utf8')
-    writeFileSync(kit.feature, factory.build('feature', snapshot, s).markdown, 'utf8')
+    writeFileSync(kit.project, factory.build('project', snapshot, briefOptions(snapshot, s)).markdown, 'utf8')
+    writeFileSync(kit.feature, factory.build('feature', snapshot, briefOptions(snapshot, s)).markdown, 'utf8')
     return kit
   }
 
@@ -210,15 +213,35 @@ export default function activate(orca: OrcaWorkerApi): void {
     return row ? { id: row.id, path: row.path, hostId: row.hostId } : null
   }
 
+  /** Path rules shared by every MCP tool: see `placeOf`. */
+  const placeAt = async (path: string): Promise<Place> => placeOf(path, await workspaceAt(path).catch(() => null))
+
   // Chats and orchestration workers never pass through hooks; the MCP server reaches them all.
   const tools = intakeTools({
     settings: loadSettings,
     roles,
     async brief(kind, path, request, s) {
-      // Only folders Orca knows as workspaces are read; anything else gets an uninspected brief.
-      const workspace = await workspaceAt(path).catch(() => null)
-      orca.log(`intake_brief ${kind} for ${path}: ${workspace ? workspace.path : 'no Orca workspace, not inspected'}`)
-      return inlineBrief(kind, workspace, s, request)
+      const place = await placeAt(path)
+      orca.log(`intake_brief ${kind} for ${path}: ${place.root ?? 'not inspected'}`)
+      const snapshot = snapshotAt(place.root)
+      return factoryFor(snapshot, s).build(kind, snapshot, briefOptions(snapshot, s, { request })).markdown
+    },
+    async recordDecisions({ path, kind, request, decisions }, s) {
+      const place = await placeAt(path)
+      const date = new Date(runtime.now()).toISOString().slice(0, 10)
+      const markdown = formatDecisions(decisions, { date, kind, request })
+      const target = decisionsPath(s.decisionLog)
+      let reason = 'it is not a folder on this machine'
+      if (place.root) {
+        try {
+          const file = appendDecisions(place.root, s.decisionLog, markdown)
+          orca.log(`record_decisions: ${decisions.length} in ${file}`)
+          return `Recorded ${decisions.length} decision(s) in ${file}.`
+        } catch (error) {
+          reason = error instanceof Error ? error.message : String(error)
+        }
+      }
+      return `Intake Factory did not write in \`${path}\`: ${reason}. Append this to \`${target}\` in your workspace yourself, creating the file if needed:\n\n${markdown}`
     }
   })
   // Panels and tests reach the same tools without the network.
