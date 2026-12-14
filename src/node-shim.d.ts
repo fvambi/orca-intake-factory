@@ -17,12 +17,13 @@ declare module 'node:path' {
 declare module 'node:os' {
   export function tmpdir(): string
 }
-declare const process: { platform: string }
+declare const process: { platform: string; pid: number }
 
 declare module 'node:http' {
   type IncomingMessage = {
     url?: string
     method?: string
+    headers: Record<string, string | string[] | undefined>
     setEncoding(encoding: 'utf8'): void
     on(event: 'data', listener: (chunk: string) => void): void
     on(event: 'end', listener: () => void): void

@@ -12,7 +12,7 @@ import { parseTag } from './factory/tags.ts'
 import { classifyPrompt, OPT_OUT } from './classify.ts'
 import { readSnapshot, unknownSnapshot } from './snapshot.ts'
 import { insertAfterExecutable, shellQuote, splitPrompt, withPrompt } from './command.ts'
-import { DEFAULTS, type Settings } from './settings.ts'
+import { DEFAULTS, VERSION, type Settings } from './settings.ts'
 import { startMcpServer } from './mcp.ts'
 import { intakeTools, MCP_NAME, MCP_PORT, mcpInstructions } from './agent-mcp.ts'
 
@@ -231,7 +231,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   if (runtime.mcpPort) mcp = startMcpServer({
     port: runtime.mcpPort,
     name: MCP_NAME,
-    version: '0.1.0',
+    version: VERSION,
     instructions: async () => mcpInstructions(await loadSettings()),
     tools,
     log: (line) => orca.log(line)
