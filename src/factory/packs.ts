@@ -36,7 +36,7 @@ const projectExisting: QuestionPack = {
   title: 'Taking over an existing codebase',
   kinds: ['project'],
   order: 10,
-  when: ['node', 'php', 'python', 'rust', 'go', 'ruby', 'jvm', 'swift', 'dotnet', 'flutter'],
+  when: ['node', 'typescript', 'orca-plugin', 'php', 'python', 'rust', 'go', 'ruby', 'jvm', 'swift', 'dotnet', 'flutter'],
   questions: [
     { id: 'state', text: 'What state is the code in, and what should change first: run it, fix it, modernise it, or extend it?' },
     { id: 'keep', text: 'Which parts of the current setup must stay as they are (stack versions, tooling, layout)?' }
@@ -68,7 +68,13 @@ const featureBase: QuestionPack = {
   ]
 }
 
-const stack = (id: string, title: string, when: string[], kinds: QuestionPack['kinds'], questions: QuestionPack['questions']): QuestionPack => ({
+const stack = (
+  id: string,
+  title: string,
+  when: string[],
+  kinds: QuestionPack['kinds'],
+  questions: QuestionPack['questions']
+): QuestionPack => ({
   id,
   title,
   kinds,
@@ -81,37 +87,81 @@ export const builtinPacks: QuestionPack[] = [
   projectBase,
   projectExisting,
   featureBase,
-  stack('stack.js-frontend', 'Frontend', ['react', 'vue', 'svelte', 'angular', 'nextjs', 'nuxt', 'remix', 'sveltekit', 'astro'], ['project', 'feature'], [
-    { id: 'rendering', text: 'Rendering model: client-only, SSR, static, or mixed? Routing conventions?' },
-    { id: 'ui', text: 'Component library and styling approach (Tailwind, CSS modules, design system)? Accessibility target?' },
-    { id: 'state', text: 'How is state and server data managed (store, query cache, server components)?' }
-  ]),
-  stack('stack.node', 'Node.js tooling', ['node'], ['project'], [
-    { id: 'pm', text: 'Package manager and Node version (npm, pnpm, yarn, bun)?', options: ['pnpm', 'npm', 'yarn', 'bun'] },
-    { id: 'module', text: 'ESM or CommonJS, and should TypeScript be strict?' }
-  ]),
-  stack('stack.laravel', 'Laravel', ['laravel'], ['project', 'feature'], [
-    { id: 'frontend', text: 'Frontend approach: Blade, Livewire, Inertia (Vue/React), or API only?' },
-    { id: 'db', text: 'Database and queue drivers (MySQL/Postgres/SQLite; database/Redis queues)?' },
-    { id: 'tests', text: 'Pest or PHPUnit, and should features ship with feature tests?' },
-    { id: 'packages', text: 'First-party packages to use (Sanctum, Horizon, Filament, Pennant…)?' }
-  ]),
-  stack('stack.python', 'Python', ['python'], ['project'], [
-    { id: 'env', text: 'Python version and environment manager (uv, Poetry, pip)?', options: ['uv', 'Poetry', 'pip + venv'] },
-    { id: 'typing', text: 'Type checking (mypy/pyright) and lint/format tools (ruff, black)?' }
-  ]),
-  stack('stack.api', 'Backend API', ['express', 'fastify', 'nestjs', 'django', 'fastapi', 'flask', 'laravel', 'symfony', 'go', 'rust'], ['feature'], [
-    { id: 'contract', text: 'API style and contract (REST, GraphQL, RPC)? Versioning and backwards compatibility?' },
-    { id: 'perf', text: 'Expected load, latency or pagination limits for this endpoint?' }
-  ]),
-  stack('stack.mobile', 'Mobile', ['react-native', 'flutter', 'swift'], ['project', 'feature'], [
-    { id: 'platforms', text: 'Which platforms and minimum OS versions?' },
-    { id: 'offline', text: 'Offline behaviour and push notifications?' }
-  ]),
-  stack('stack.docker', 'Containers', ['docker'], ['project'], [
-    { id: 'dev', text: 'Should local development run in Docker, or only production?' }
-  ]),
-  stack('stack.monorepo', 'Monorepo', ['monorepo'], ['project', 'feature'], [
-    { id: 'package', text: 'Which package(s) does this belong in, or should it be a new one?' }
-  ])
+  stack(
+    'stack.js-frontend',
+    'Frontend',
+    ['react', 'vue', 'svelte', 'angular', 'nextjs', 'nuxt', 'remix', 'sveltekit', 'astro'],
+    ['project', 'feature'],
+    [
+      { id: 'rendering', text: 'Rendering model: client-only, SSR, static, or mixed? Routing conventions?' },
+      { id: 'ui', text: 'Component library and styling approach (Tailwind, CSS modules, design system)? Accessibility target?' },
+      { id: 'state', text: 'How is state and server data managed (store, query cache, server components)?' }
+    ]
+  ),
+  stack(
+    'stack.node',
+    'Node.js tooling',
+    ['node'],
+    ['project'],
+    [
+      { id: 'pm', text: 'Package manager and Node version (npm, pnpm, yarn, bun)?', options: ['pnpm', 'npm', 'yarn', 'bun'] },
+      { id: 'module', text: 'ESM or CommonJS, and should TypeScript be strict?' }
+    ]
+  ),
+  stack(
+    'stack.laravel',
+    'Laravel',
+    ['laravel'],
+    ['project', 'feature'],
+    [
+      { id: 'frontend', text: 'Frontend approach: Blade, Livewire, Inertia (Vue/React), or API only?' },
+      { id: 'db', text: 'Database and queue drivers (MySQL/Postgres/SQLite; database/Redis queues)?' },
+      { id: 'tests', text: 'Pest or PHPUnit, and should features ship with feature tests?' },
+      { id: 'packages', text: 'First-party packages to use (Sanctum, Horizon, Filament, Pennant…)?' }
+    ]
+  ),
+  stack(
+    'stack.python',
+    'Python',
+    ['python'],
+    ['project'],
+    [
+      { id: 'env', text: 'Python version and environment manager (uv, Poetry, pip)?', options: ['uv', 'Poetry', 'pip + venv'] },
+      { id: 'typing', text: 'Type checking (mypy/pyright) and lint/format tools (ruff, black)?' }
+    ]
+  ),
+  stack(
+    'stack.api',
+    'Backend API',
+    ['express', 'fastify', 'nestjs', 'django', 'fastapi', 'flask', 'laravel', 'symfony', 'go', 'rust'],
+    ['feature'],
+    [
+      { id: 'contract', text: 'API style and contract (REST, GraphQL, RPC)? Versioning and backwards compatibility?' },
+      { id: 'perf', text: 'Expected load, latency or pagination limits for this endpoint?' }
+    ]
+  ),
+  stack(
+    'stack.mobile',
+    'Mobile',
+    ['react-native', 'flutter', 'swift'],
+    ['project', 'feature'],
+    [
+      { id: 'platforms', text: 'Which platforms and minimum OS versions?' },
+      { id: 'offline', text: 'Offline behaviour and push notifications?' }
+    ]
+  ),
+  stack(
+    'stack.docker',
+    'Containers',
+    ['docker'],
+    ['project'],
+    [{ id: 'dev', text: 'Should local development run in Docker, or only production?' }]
+  ),
+  stack(
+    'stack.monorepo',
+    'Monorepo',
+    ['monorepo'],
+    ['project', 'feature'],
+    [{ id: 'package', text: 'Which package(s) does this belong in, or should it be a new one?' }]
+  )
 ]

@@ -17,7 +17,10 @@ export const DEFAULT_PIPELINE: PipelineOptions = {
 const plan: Phase = {
   id: 'plan',
   title: 'Plan',
-  render: (kind, o) => `1. Create the Run: \`orca orchestration run-create --environment local --objective "<one line>" --json\`. Note its id.
+  render: (
+    kind,
+    o
+  ) => `1. Create the Run: \`orca orchestration run-create --environment local --objective "<one line>" --json\`. Note its id.
 2. Pick a short slug and make the board folder \`.intake-factory/<slug>/\` in your workspace. Add \`.intake-factory/\` to \`.git/info/exclude\` so it is never committed.
 3. Write \`plan.md\` there: goal, the intake decisions, architecture, **Contracts** (every interface, type, schema, route, event or config key more than one lane touches, with its exact shape), and a **Lanes** table: id, title, scope, owned paths, depends on, acceptance criteria and the evidence that proves them.
    - Split by ownership: no two lanes may edit the same file. Shared code goes to one owner; the others depend on it.
@@ -30,7 +33,10 @@ const plan: Phase = {
 const lanes: Phase = {
   id: 'lanes',
   title: 'Lanes',
-  render: (_kind, o) => `1. For each lane write \`.intake-factory/<slug>/lanes/<lane>.md\`. Its **first line** is the role tag, with the board's absolute path:
+  render: (
+    _kind,
+    o
+  ) => `1. For each lane write \`.intake-factory/<slug>/lanes/<lane>.md\`. Its **first line** is the role tag, with the board's absolute path:
    \`${formatTag({ role: 'lane', run: '<run_id>', lane: '<lane>', board: '<abs path>/board.md' })}\`
    Then: goal, owned paths, the contracts it publishes or uses, acceptance criteria, and the deliverable (commits on its branch plus a \`worker_done\` report). **End the file with the text the \`role_protocol\` tool (Intake Factory MCP server) returns for that tag:** the lane's rules for scope, progress notes and talking to the other lanes.
 2. Create a task per lane: \`orca orchestration task-create --environment local --spec-file <lane file> --task-title "<lane>" --deps '<json array of task ids>' --json\`.
@@ -57,7 +63,10 @@ const review: Phase = {
 const feedback: Phase = {
   id: 'feedback',
   title: 'Feedback',
-  render: (_kind, o) => `1. Verify each review finding against the code. Send each confirmed one to its owning lane as a follow-up: \`orca orchestration send --to dispatch:<id> --type handoff --subject "review: <finding>" --body-file <file>\`. A finished worker reopens for it. Record the findings on the board.
+  render: (
+    _kind,
+    o
+  ) => `1. Verify each review finding against the code. Send each confirmed one to its owning lane as a follow-up: \`orca orchestration send --to dispatch:<id> --type handoff --subject "review: <finding>" --body-file <file>\`. A finished worker reopens for it. Record the findings on the board.
 2. When the lanes report back, merge again, rerun the checks, and send the changed parts to review again. Stop after ${o.maxReviewRounds} review round(s); remaining findings go into the PR as known issues.
 3. Show the person what was built: summary, how to try it, review outcome, open issues. Route their feedback to the owning lanes the same way.
 4. ${o.prApproval ? '**Gate:** wait for the person to approve opening the pull request.' : 'Go on to the PR when the person has no further feedback.'}`

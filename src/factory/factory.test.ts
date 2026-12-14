@@ -17,7 +17,10 @@ test('an empty repo is a new project and gets only the base project pack', () =>
   const factory = createIntakeFactory()
   const profile = factory.profile(snap({ 'README.md': '', LICENSE: '' }, ['.git/']))
   assert.equal(profile.isEmpty, true)
-  assert.deepEqual(factory.packsFor('project', profile).map((p) => p.id), ['project.base'])
+  assert.deepEqual(
+    factory.packsFor('project', profile).map((p) => p.id),
+    ['project.base']
+  )
 })
 
 test('detectors turn manifests into signals that pick stack packs', () => {
@@ -25,14 +28,44 @@ test('detectors turn manifests into signals that pick stack packs', () => {
   const pkg = JSON.stringify({ dependencies: { next: '15', react: '19' }, devDependencies: { typescript: '5', vitest: '3' } })
   const profile = factory.profile(snap({ 'package.json': pkg, Dockerfile: '' }, ['.github/']))
   assert.deepEqual(profile.signals.map((s) => s.id).sort(), ['docker', 'github', 'nextjs', 'node', 'react', 'typescript', 'vitest'])
-  assert.deepEqual(factory.packsFor('feature', profile).map((p) => p.id), ['feature.base', 'stack.js-frontend'])
-  assert.deepEqual(factory.packsFor('project', profile).map((p) => p.id), [
-    'project.base',
-    'project.existing',
-    'stack.js-frontend',
-    'stack.node',
-    'stack.docker'
-  ])
+  assert.deepEqual(
+    factory.packsFor('feature', profile).map((p) => p.id),
+    ['feature.base', 'stack.js-frontend']
+  )
+  assert.deepEqual(
+    factory.packsFor('project', profile).map((p) => p.id),
+    ['project.base', 'project.existing', 'stack.js-frontend', 'stack.node', 'stack.docker']
+  )
+})
+
+test('an Orca plugin without package.json is an existing TypeScript codebase', () => {
+  const factory = createIntakeFactory()
+  const files = { 'orca-plugin.json': '{}', 'tsconfig.json': '{}', 'src/index.ts': '' }
+  const profile = factory.profile(snap(files, ['src/']))
+  assert.equal(profile.isEmpty, false)
+  assert.deepEqual(profile.signals.map((s) => s.id).sort(), ['orca-plugin', 'typescript'])
+  assert.deepEqual(
+    factory.packsFor('project', profile).map((p) => p.id),
+    ['project.base', 'project.existing']
+  )
+  const brief = factory.build('project', snap(files, ['src/']), {
+    ...DEFAULT_PIPELINE,
+    maxQuestions: 5,
+    featureMode: 'always',
+    decisionLog: ''
+  })
+  assert.equal(/new, empty project/.test(brief.markdown), false)
+  assert.match(brief.markdown, /Taking over an existing codebase/)
+  assert.match(brief.markdown, /What state is the code in/)
+})
+
+test('tsconfig.json alone yields typescript, and with package.json yields it once', () => {
+  const factory = createIntakeFactory()
+  const ids = (files: Record<string, string>) => factory.profile(snap(files)).signals.map((s) => s.id)
+  assert.deepEqual(ids({ 'tsconfig.json': '{}' }), ['typescript'])
+  const pkg = JSON.stringify({ devDependencies: { typescript: '5' } })
+  assert.deepEqual(ids({ 'package.json': pkg, 'tsconfig.json': '{}' }), ['node', 'typescript'])
+  assert.deepEqual(ids({ 'package.json': '{}', 'tsconfig.json': '{}' }), ['node', 'typescript'])
 })
 
 test('registering a pack or detector with a known id replaces it', () => {
@@ -40,14 +73,30 @@ test('registering a pack or detector with a known id replaces it', () => {
     .registerDetector({ id: 'infra', detect: () => [{ id: 'k8s', label: 'Kubernetes', category: 'infra' }] })
     .registerPack({ id: 'feature.base', title: 'Ours', kinds: ['feature'], order: 0, questions: [{ id: 'q', text: 'Only this?' }] })
     .registerPack({ id: 'k8s', title: 'Kubernetes', kinds: ['feature'], when: ['k8s'], questions: [{ id: 'h', text: 'Helm?' }] })
-  const brief = factory.build('feature', snap({ 'x.yaml': '' }), { ...DEFAULT_PIPELINE, maxQuestions: 3, featureMode: 'always', decisionLog: '' })
-  assert.deepEqual(brief.packs.map((p) => p.title), ['Ours', 'Kubernetes'])
+  const brief = factory.build('feature', snap({ 'x.yaml': '' }), {
+    ...DEFAULT_PIPELINE,
+    maxQuestions: 3,
+    featureMode: 'always',
+    decisionLog: ''
+  })
+  assert.deepEqual(
+    brief.packs.map((p) => p.title),
+    ['Ours', 'Kubernetes']
+  )
   assert.match(brief.markdown, /Ask at most 3 questions per round/)
 })
 
 test('a detector that throws is skipped', () => {
-  const factory = createIntakeFactory().registerDetector({ id: 'boom', detect: () => { throw new Error('x') } })
-  assert.deepEqual(factory.profile(snap({ 'go.mod': '' })).signals.map((s) => s.id), ['go'])
+  const factory = createIntakeFactory().registerDetector({
+    id: 'boom',
+    detect: () => {
+      throw new Error('x')
+    }
+  })
+  assert.deepEqual(
+    factory.profile(snap({ 'go.mod': '' })).signals.map((s) => s.id),
+    ['go']
+  )
 })
 
 test('classifyPrompt', () => {
@@ -69,8 +118,17 @@ test('role tags round-trip, and placeholder examples are not tags', () => {
 })
 
 test('the pipeline lists its phases and follows the options', () => {
-  const text = renderPipeline('project', { ...DEFAULT_PIPELINE, maxParallelLanes: 2, laneAgent: 'codex', planApproval: false, prDraft: false })
-  assert.deepEqual([...text.matchAll(/### Phase \d: (.+)/g)].map((m) => m[1]), ['Plan', 'Lanes', 'Review', 'Feedback', 'Pull request'])
+  const text = renderPipeline('project', {
+    ...DEFAULT_PIPELINE,
+    maxParallelLanes: 2,
+    laneAgent: 'codex',
+    planApproval: false,
+    prDraft: false
+  })
+  assert.deepEqual(
+    [...text.matchAll(/### Phase \d: (.+)/g)].map((m) => m[1]),
+    ['Plan', 'Lanes', 'Review', 'Feedback', 'Pull request']
+  )
   assert.match(text, /at most 2 at once/)
   assert.match(text, /--agent codex --json/)
   assert.match(text, /--agent <reviewer agent> --json`, then end your turn\. For `<reviewer agent>` pick a different agent/)

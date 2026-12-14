@@ -73,9 +73,9 @@ export function startMcpServer(options: McpServerOptions): { close(): void } {
       try {
         parsed = JSON.parse(body)
       } catch {
-        return void res.writeHead(400, { 'Content-Type': 'application/json' }).end(
-          JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } })
-        )
+        return void res
+          .writeHead(400, { 'Content-Type': 'application/json' })
+          .end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }))
       }
       const batch = Array.isArray(parsed) ? parsed : [parsed]
       const answers = (await Promise.all(batch.map((m) => handleRpc(m, options)))).filter((a) => a !== null)
@@ -88,10 +88,11 @@ export function startMcpServer(options: McpServerOptions): { close(): void } {
   let closed = false
   let retry: ReturnType<typeof setTimeout> | null = null
   let failures = 0
-  const listen = () => server.listen(options.port, '127.0.0.1', () => {
-    failures = 0
-    options.log(`MCP server listening on http://127.0.0.1:${options.port}/mcp`)
-  })
+  const listen = () =>
+    server.listen(options.port, '127.0.0.1', () => {
+      failures = 0
+      options.log(`MCP server listening on http://127.0.0.1:${options.port}/mcp`)
+    })
   server.on('error', (error: Error & { code?: string }) => {
     if (failures++ % 60 === 0) options.log(`MCP server on port ${options.port} failed: ${error.message}; retrying every 5 s`)
     if (!closed && error.code === 'EADDRINUSE') retry = setTimeout(listen, 5000)
