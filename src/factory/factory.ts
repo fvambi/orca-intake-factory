@@ -5,7 +5,8 @@ import { renderBrief } from './brief.ts'
 import type { Detector, IntakeBrief, IntakeKind, IntakeOptions, Profile, Question, QuestionPack, Snapshot } from './types.ts'
 
 /** Entries that do not make a folder a project: an empty repo can hold these. */
-const SCAFFOLDING = /^(\.git\/?|\.gitignore|\.gitattributes|\.ds_store|\.orca\/|\.idea\/|\.vscode\/|readme(\..*)?|license(\..*)?|licence(\..*)?)$/i
+const SCAFFOLDING =
+  /^(\.git\/?|\.gitignore|\.gitattributes|\.ds_store|\.orca\/|\.idea\/|\.vscode\/|readme(\..*)?|license(\..*)?|licence(\..*)?)$/i
 
 export type IntakeFactory = {
   registerDetector(detector: Detector): IntakeFactory
@@ -97,7 +98,14 @@ export function packsFromRepoConfig(text: string | null): QuestionPack[] {
       if (typeof q === 'string') return q.trim() ? [{ id: `${p.id}.${i + 1}`, text: q.trim() }] : []
       if (q && typeof q === 'object' && typeof (q as Question).text === 'string') {
         const { id, text, why, options } = q as Question
-        return [{ id: typeof id === 'string' ? id : `${p.id}.${i + 1}`, text, why, options: Array.isArray(options) ? options.map(String) : undefined }]
+        return [
+          {
+            id: typeof id === 'string' ? id : `${p.id}.${i + 1}`,
+            text,
+            why,
+            options: Array.isArray(options) ? options.map(String) : undefined
+          }
+        ]
       }
       return []
     })

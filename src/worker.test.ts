@@ -44,7 +44,9 @@ const mount = (path: string, settings: Record<string, unknown> = {}) => {
       settings: settings as never,
       results: {
         'workspace.list': {
-          workspaces: [{ id: LIST_ID, kind: 'worktree', name: 'app', project: 'app', projectId: 'p1', path, branch: 'main', hostId: 'local' }],
+          workspaces: [
+            { id: LIST_ID, kind: 'worktree', name: 'app', project: 'app', projectId: 'p1', path, branch: 'main', hostId: 'local' }
+          ],
           truncated: false
         },
         'workspace.readContext': { workspaceId: hookWorkspaceId, branch: 'main', displayName: 'app', terminals: [] },
@@ -166,7 +168,12 @@ test('the session protocol carries the pipeline and tells workers they are not t
 
 test('a terminal the worker never saw launch is found through the focused workspace', async () => {
   const worker = await mount(folder({ 'go.mod': 'module x' }))
-  worker.host.respond('workspace.readContext', { workspaceId: hookWorkspaceId, branch: 'main', displayName: 'app', terminals: [{ id: 't7' }] })
+  worker.host.respond('workspace.readContext', {
+    workspaceId: hookWorkspaceId,
+    branch: 'main',
+    displayName: 'app',
+    terminals: [{ id: 't7' }]
+  })
   const text = await rewritten(await worker.hooks.fire('agent.prompt.before', prompt('Add a health check endpoint', 't7')))
   assert.match(pointedFile(text), /- language: Go/)
   await worker.deactivate()
@@ -219,10 +226,16 @@ test('untagged dispatches, opt-outs, plain questions and conductor briefs pass u
 })
 
 test('repo and settings questions join the brief', async () => {
-  const repoConfig = JSON.stringify({ packs: [{ id: 'acme', title: 'Acme rules', kinds: ['feature'], questions: ['Which Jira epic is this under?'] }] })
-  const worker = await mount(folder({ '.intake-factory.json': repoConfig }), { customFeatureQuestions: '- Does legal need to review it?\n\n' })
+  const repoConfig = JSON.stringify({
+    packs: [{ id: 'acme', title: 'Acme rules', kinds: ['feature'], questions: ['Which Jira epic is this under?'] }]
+  })
+  const worker = await mount(folder({ '.intake-factory.json': repoConfig }), {
+    customFeatureQuestions: '- Does legal need to review it?\n\n'
+  })
   await worker.hooks.fire('agent.launch.before', launch('codex'))
-  const file = pointedFile(await rewritten(await worker.hooks.fire('agent.prompt.before', prompt('Implement a webhook integration for Stripe'))))
+  const file = pointedFile(
+    await rewritten(await worker.hooks.fire('agent.prompt.before', prompt('Implement a webhook integration for Stripe')))
+  )
   assert.match(file, /\*\*Acme rules\*\*\n  - Which Jira epic is this under\?/)
   assert.match(file, /\*\*Your standing feature questions\*\*\n  - Does legal need to review it\?/)
   await worker.deactivate()
@@ -278,8 +291,19 @@ test('splitPrompt reads shell-quoted prompts and leaves other commands alone', (
 })
 
 test('the MCP server answers initialize with the protocol and lists its tools', async () => {
-  const tools = intakeTools({ settings: async () => DEFAULTS, roles: createRoleRegistry(), brief: async (kind, path) => `${kind} brief for ${path}` })
-  const options = { port: 0, name: 'intake-factory', version: '0.1.0', instructions: async () => mcpInstructions(DEFAULTS), tools, log: () => {} }
+  const tools = intakeTools({
+    settings: async () => DEFAULTS,
+    roles: createRoleRegistry(),
+    brief: async (kind, path) => `${kind} brief for ${path}`
+  })
+  const options = {
+    port: 0,
+    name: 'intake-factory',
+    version: '0.1.0',
+    instructions: async () => mcpInstructions(DEFAULTS),
+    tools,
+    log: () => {}
+  }
   const init = (await handleRpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }, options)) as {
     result: { protocolVersion: string; instructions: string; capabilities: unknown }
   }
@@ -289,13 +313,19 @@ test('the MCP server answers initialize with the protocol and lists its tools', 
   assert.match(init.result.instructions, /call `role_protocol` with the tag's values/)
   assert.equal(await handleRpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, options), null)
   const list = (await handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, options)) as { result: { tools: { name: string }[] } }
-  assert.deepEqual(list.result.tools.map((t) => t.name), ['intake_brief', 'role_protocol'])
+  assert.deepEqual(
+    list.result.tools.map((t) => t.name),
+    ['intake_brief', 'role_protocol']
+  )
   const call = (await handleRpc(
     { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'intake_brief', arguments: { kind: 'feature', workspace_path: '/w' } } },
     options
   )) as { result: { content: { text: string }[] } }
   assert.equal(call.result.content[0].text, 'feature brief for /w')
-  const bad = (await handleRpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'role_protocol', arguments: { role: 'x', run: 'r', board: '/b' } } }, options)) as {
+  const bad = (await handleRpc(
+    { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'role_protocol', arguments: { role: 'x', run: 'r', board: '/b' } } },
+    options
+  )) as {
     result: { isError: boolean; content: { text: string }[] }
   }
   assert.equal(bad.result.isError, true)
@@ -305,7 +335,10 @@ test('the MCP server answers initialize with the protocol and lists its tools', 
 test('intake_brief reads only the Orca workspace that holds the path', async () => {
   const path = folder({ 'go.mod': 'module x' })
   const worker = await mount(path)
-  const inside = (await worker.request('mcp.call', { name: 'intake_brief', args: { kind: 'feature', workspace_path: `${path}/src`, request: 'Add caching' } })) as string
+  const inside = (await worker.request('mcp.call', {
+    name: 'intake_brief',
+    args: { kind: 'feature', workspace_path: `${path}/src`, request: 'Add caching' }
+  })) as string
   assert.match(inside, /- language: Go/)
   assert.match(inside, /## Request\n\nAdd caching/)
   const outside = (await worker.request('mcp.call', { name: 'intake_brief', args: { kind: 'project', workspace_path: '/etc' } })) as string
