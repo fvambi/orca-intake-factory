@@ -1,2 +1,3 @@
+.orca/*
+!.orca/types/
 node_modules/
-.orca/

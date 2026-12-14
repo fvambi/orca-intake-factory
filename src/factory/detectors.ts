@@ -50,7 +50,12 @@ const node: Detector = {
       ['react-native', 'react-native', 'React Native']
     ]
     for (const [dep, id, label] of frameworks) if (d.has(dep)) out.push(sig(id, label, 'framework'))
-    for (const [dep, label] of [['vitest', 'Vitest'], ['jest', 'Jest'], ['@playwright/test', 'Playwright'], ['cypress', 'Cypress']] as const)
+    for (const [dep, label] of [
+      ['vitest', 'Vitest'],
+      ['jest', 'Jest'],
+      ['@playwright/test', 'Playwright'],
+      ['cypress', 'Cypress']
+    ] as const)
       if (d.has(dep)) out.push(sig(dep.replace(/^@|\/.*$/g, ''), label, 'testing'))
     if (pkg.workspaces || has(s, 'pnpm-workspace.yaml', 'turbo.json', 'nx.json', 'lerna.json'))
       out.push(sig('monorepo', 'JS monorepo', 'layout'))

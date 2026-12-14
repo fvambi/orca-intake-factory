@@ -29,7 +29,6 @@ const WSL = /^(\\\\wsl\.localhost\\|\\\\wsl\$\\|\/\/wsl\.localhost\/)/i
 /** Agents whose CLI takes `--append-system-prompt`. */
 const SYSTEM_PROMPT_AGENTS = new Set(['claude'])
 
-
 let mcp: { close(): void } | null = null
 
 /** Tests set `mcpPort` to 0 so mounting the worker starts no server. */
@@ -111,8 +110,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     const profile = factory.profile(snapshot)
     const dir = join(tmpdir(), 'orca-intake-factory', w.id.replace(/[^A-Za-z0-9_-]/g, '_'))
     mkdirSync(dir, { recursive: true })
-    const kit: Kit = { protocol: join(dir, 'protocol.md'), project: join(dir, 'project-intake.md'), feature: join(dir, 'feature-intake.md') }
-    writeFileSync(kit.protocol, renderSessionProtocol(profile, factory.packsFor('project', profile), factory.packsFor('feature', profile), s), 'utf8')
+    const kit: Kit = {
+      protocol: join(dir, 'protocol.md'),
+      project: join(dir, 'project-intake.md'),
+      feature: join(dir, 'feature-intake.md')
+    }
+    writeFileSync(
+      kit.protocol,
+      renderSessionProtocol(profile, factory.packsFor('project', profile), factory.packsFor('feature', profile), s),
+      'utf8'
+    )
     writeFileSync(kit.project, factory.build('project', snapshot, s).markdown, 'utf8')
     writeFileSync(kit.feature, factory.build('feature', snapshot, s).markdown, 'utf8')
     return kit
@@ -184,7 +191,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     const workspace =
       known?.workspace ?? (event.inputKind === 'launch' ? await workspaceOfTerminal(event.terminalId).catch(() => null) : null)
     const rewritten = rewritePrompt(event.prompt, event.inputKind, s, workspace, known?.protocol ?? false)
-    orca.log(`prompt (${event.inputKind}) to ${event.agent ?? 'agent'} in ${event.terminalId}: ${rewritten === null ? 'unchanged' : 'rewritten'} | ${event.prompt.slice(0, 120).replace(/\s+/g, ' ')}`)
+    orca.log(
+      `prompt (${event.inputKind}) to ${event.agent ?? 'agent'} in ${event.terminalId}: ${rewritten === null ? 'unchanged' : 'rewritten'} | ${event.prompt.slice(0, 120).replace(/\s+/g, ' ')}`
+    )
     return rewritten === null ? next(event) : next({ ...event, prompt: rewritten })
   })
 
@@ -193,7 +202,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     const context = await orca.host.call('workspace.readContext', {})
     if (!context?.workspaceId) return 'Open a workspace first: the intake runs in the focused one.'
     const workspace = await findWorkspace(context.workspaceId)
-    if (!isLocal(workspace)) return 'The interview commands need a workspace on this machine; on remote workspaces, describe the work in a new agent tab instead.'
+    if (!isLocal(workspace))
+      return 'The interview commands need a workspace on this machine; on remote workspaces, describe the work in a new agent tab instead.'
     const file = writeKit(workspace, s)[kind]
     const prompt =
       kind === 'feature'
@@ -228,21 +238,26 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!tool) throw new Error(`Unknown tool: ${name}`)
     return tool.call(args ?? {})
   })
-  if (runtime.mcpPort) mcp = startMcpServer({
-    port: runtime.mcpPort,
-    name: MCP_NAME,
-    version: '0.1.0',
-    instructions: async () => mcpInstructions(await loadSettings()),
-    tools,
-    log: (line) => orca.log(line)
-  })
+  if (runtime.mcpPort)
+    mcp = startMcpServer({
+      port: runtime.mcpPort,
+      name: MCP_NAME,
+      version: '0.1.0',
+      instructions: async () => mcpInstructions(await loadSettings()),
+      tools,
+      log: (line) => orca.log(line)
+    })
 
   orca.commands.register('intake.status', async () => {
     const s = await loadSettings()
     return `Intake Factory is ${s.enabled ? 'on' : 'off'}; pipeline ${s.pipeline}. Agents reach it through the MCP server ${MCP_NAME} at http://127.0.0.1:${MCP_PORT}/mcp.`
   })
   void orca.host
-    .call('statusBar.update', { id: 'intake', text: 'Intake', tooltip: `Intake Factory: agents analyse, ask, then deliver (MCP on port ${MCP_PORT})` })
+    .call('statusBar.update', {
+      id: 'intake',
+      text: 'Intake',
+      tooltip: `Intake Factory: agents analyse, ask, then deliver (MCP on port ${MCP_PORT})`
+    })
     .catch(() => undefined)
   orca.commands.register('intake.project', launchIntake('project'))
   orca.commands.register('intake.feature', launchIntake('feature'))

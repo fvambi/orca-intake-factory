@@ -44,7 +44,11 @@ export function intakeTools(deps: IntakeToolDeps): McpTool[] {
       inputSchema: {
         type: 'object',
         properties: {
-          kind: { type: 'string', enum: ['project', 'feature'], description: 'project: setting up or restructuring a project. feature: building something new in it.' },
+          kind: {
+            type: 'string',
+            enum: ['project', 'feature'],
+            description: 'project: setting up or restructuring a project. feature: building something new in it.'
+          },
           workspace_path: { type: 'string', description: 'Absolute path of your workspace (your working directory).' },
           request: { type: 'string', description: "The person's request, in their words." }
         },
@@ -72,7 +76,12 @@ export function intakeTools(deps: IntakeToolDeps): McpTool[] {
         required: ['role', 'run', 'board']
       },
       async call(args) {
-        const tag = { role: text(args.role, 'role'), run: text(args.run, 'run'), board: text(args.board, 'board'), lane: typeof args.lane === 'string' ? args.lane : undefined }
+        const tag = {
+          role: text(args.role, 'role'),
+          run: text(args.run, 'run'),
+          board: text(args.board, 'board'),
+          lane: typeof args.lane === 'string' ? args.lane : undefined
+        }
         const rendered = deps.roles.render(tag, await deps.settings())
         if (!rendered) throw new Error(`Unknown role "${tag.role}". Known roles: ${deps.roles.ids().join(', ')}`)
         return rendered
