@@ -8,7 +8,8 @@ const PAIR = /([a-z]+)=(?:"([^"]*)"|([^\s\]"]+))/gi
 export function formatTag(tag: RoleTag): string {
   const value = (v: string) => (/[\s"\]]/.test(v) ? `"${v.replace(/"/g, '')}"` : v)
   const lane = tag.lane ? ` lane=${value(tag.lane)}` : ''
-  return `[intake-factory role=${value(tag.role)} run=${value(tag.run)}${lane} board=${value(tag.board)}]`
+  const focus = tag.focus ? ` focus=${value(tag.focus)}` : ''
+  return `[intake-factory role=${value(tag.role)} run=${value(tag.run)}${lane} board=${value(tag.board)}${focus}]`
 }
 
 export function parseTag(text: string): RoleTag | null {
@@ -19,5 +20,5 @@ export function parseTag(text: string): RoleTag | null {
   if (!fields.role || !fields.run || !fields.board) return null
   // The conductor's own instructions show the tag with `<placeholders>`: that is an example, not a worker.
   if (Object.values(fields).some((v) => /[<>]/.test(v))) return null
-  return { role: fields.role, run: fields.run, board: fields.board, lane: fields.lane }
+  return { role: fields.role, run: fields.run, board: fields.board, lane: fields.lane, ...(fields.focus ? { focus: fields.focus } : {}) }
 }

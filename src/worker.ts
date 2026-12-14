@@ -5,38 +5,50 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createIntakeFactory, packFromLines, packsFromRepoConfig, type IntakeFactory } from './factory/factory.ts'
-import { renderSessionProtocol } from './factory/brief.ts'
-import type { IntakeKind, Snapshot } from './factory/types.ts'
+import { renderCompactBrief, renderSessionProtocol, withCompactBrief } from './factory/brief.ts'
+import type { IntakeKind, IntakeOptions, Snapshot } from './factory/types.ts'
+import { decisionsPath, formatDecisions, parseDecisions } from './factory/decisions.ts'
+import { appendDecisions, isLocal, placeOf, type Place, type Workspace } from './places.ts'
 import { createRoleRegistry, ROLE_HEADING } from './factory/roles.ts'
 import { parseTag } from './factory/tags.ts'
-import { classifyPrompt, OPT_OUT } from './classify.ts'
+import { classifyPrompt, issueRef, OPT_OUT } from './classify.ts'
 import { readSnapshot, unknownSnapshot } from './snapshot.ts'
 import { insertAfterExecutable, shellQuote, splitPrompt, withPrompt } from './command.ts'
-import { DEFAULTS, type Settings } from './settings.ts'
+import { DEFAULTS, VERSION, type Settings } from './settings.ts'
 import { startMcpServer } from './mcp.ts'
 import { intakeTools, MCP_NAME, MCP_PORT, mcpInstructions } from './agent-mcp.ts'
+import { createTracker, type Tracker } from './tracker.ts'
+import { budgetWarnings, duration, isActive, phaseText, runKey, runSummary, type RunState } from './runs.ts'
+import { renderResumeBrief } from './factory/resume.ts'
 
 export const MARKER = 'Intake Factory'
 export const REPO_CONFIG = '.intake-factory.json'
 
 const roles = createRoleRegistry()
 
-type Workspace = { id: string; path: string; hostId: string | null }
-type Kit = { protocol: string; project: string; feature: string }
+/** The kit folder for a workspace id (or any other key): one per workspace, rewritten on every use. */
+const kitDir = (key: string): string => {
+  const dir = join(tmpdir(), 'orca-intake-factory', key.replace(/[^A-Za-z0-9_-]/g, '_'))
+  mkdirSync(dir, { recursive: true })
+  return dir
+}
 
-const WSL = /^(\\\\wsl\.localhost\\|\\\\wsl\$\\|\/\/wsl\.localhost\/)/i
+type Kit = { protocol: string; project: string; feature: string }
 
 /** Agents whose CLI takes `--append-system-prompt`. */
 const SYSTEM_PROMPT_AGENTS = new Set(['claude'])
 
 let mcp: { close(): void } | null = null
+let tracker: Tracker | null = null
 
-/** Tests set `mcpPort` to 0 so mounting the worker starts no server. */
-export const runtime = { mcpPort: MCP_PORT }
+/** Tests set `mcpPort` to 0 so mounting the worker starts no server, and pin the clock. */
+export const runtime = { mcpPort: MCP_PORT, now: () => Date.now() }
 
 export function deactivate(): void {
   mcp?.close()
   mcp = null
+  tracker?.stop()
+  tracker = null
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
@@ -77,26 +89,30 @@ export default function activate(orca: OrcaWorkerApi): void {
     return findWorkspace(context.workspaceId)
   }
 
-  /** The plugin reads files on this machine only: remote and WSL workspaces get an uninspected brief. */
-  const isLocal = (w: Workspace | null): w is Workspace =>
-    !!w && (w.hostId === 'local' || w.hostId === null) && !WSL.test(w.path) && process.platform !== 'win32'
-
   const factoryFor = (snapshot: Snapshot, s: Settings): IntakeFactory => {
     const factory = createIntakeFactory()
     for (const pack of packsFromRepoConfig(snapshot.read(REPO_CONFIG))) factory.registerPack(pack)
     const project = packFromLines('custom.project', 'Your standing project questions', ['project'], s.customProjectQuestions)
-    const feature = packFromLines('custom.feature', 'Your standing feature questions', ['feature'], s.customFeatureQuestions)
+    const feature = packFromLines('custom.feature', 'Your standing feature questions', ['feature'], s.customFeatureQuestions, true)
     if (project) factory.registerPack(project)
     if (feature) factory.registerPack(feature)
     return factory
   }
 
-  const snapshotOf = (w: Workspace | null) => (isLocal(w) ? readSnapshot(w.path) : unknownSnapshot())
+  const snapshotAt = (root: string | null) => (root ? readSnapshot(root) : unknownSnapshot())
 
-  /** The full brief, inline: for remote workspaces, whose agents cannot read files on this machine. */
-  const inlineBrief = (kind: IntakeKind, w: Workspace | null, s: Settings, request?: string) => {
-    const snapshot = snapshotOf(w)
-    return factoryFor(snapshot, s).build(kind, snapshot, { ...s, request }).markdown
+  /** Brief options with the decisions earlier intakes recorded in the folder. */
+  const briefOptions = (snapshot: Snapshot, s: Settings, extra: Pick<IntakeOptions, 'request' | 'issue'> = {}): IntakeOptions => ({
+    ...s,
+    ...extra,
+    decisions: parseDecisions(snapshot.read(decisionsPath(s.decisionLog)))
+  })
+
+  /** The intake for agents that cannot read this machine's files: a call to `intake_brief`, plus a short fallback. */
+  const compactBrief = (kind: IntakeKind, w: Workspace | null, s: Settings) => (budget: number) => {
+    const snapshot = unknownSnapshot()
+    const factory = factoryFor(snapshot, s)
+    return renderCompactBrief(kind, factory.packsFor(kind, factory.profile(snapshot), s), { ...s, path: w?.path }, budget)
   }
 
   /**
@@ -104,12 +120,11 @@ export default function activate(orca: OrcaWorkerApi): void {
    * files, because Orca caps a launch prompt at 4096 characters. One folder per workspace,
    * rewritten on every use, so it never goes stale or piles up.
    */
-  const writeKit = (w: Workspace, s: Settings): Kit => {
+  const writeKit = (w: Workspace, s: Settings, feature: Pick<IntakeOptions, 'issue'> = {}): Kit => {
     const snapshot = readSnapshot(w.path)
     const factory = factoryFor(snapshot, s)
     const profile = factory.profile(snapshot)
-    const dir = join(tmpdir(), 'orca-intake-factory', w.id.replace(/[^A-Za-z0-9_-]/g, '_'))
-    mkdirSync(dir, { recursive: true })
+    const dir = kitDir(w.id)
     const kit: Kit = {
       protocol: join(dir, 'protocol.md'),
       project: join(dir, 'project-intake.md'),
@@ -117,11 +132,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     writeFileSync(
       kit.protocol,
-      renderSessionProtocol(profile, factory.packsFor('project', profile), factory.packsFor('feature', profile), s),
+      renderSessionProtocol(profile, factory.packsFor('project', profile, s), factory.packsFor('feature', profile, s), s),
       'utf8'
     )
-    writeFileSync(kit.project, factory.build('project', snapshot, s).markdown, 'utf8')
-    writeFileSync(kit.feature, factory.build('feature', snapshot, s).markdown, 'utf8')
+    writeFileSync(kit.project, factory.build('project', snapshot, briefOptions(snapshot, s)).markdown, 'utf8')
+    writeFileSync(kit.feature, factory.build('feature', snapshot, briefOptions(snapshot, s, feature)).markdown, 'utf8')
     return kit
   }
 
@@ -155,7 +170,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       return `${prompt}\n\n(${MARKER}: this is a ${kind === 'project' ? 'project setup' : 'feature'} request. Run the ${kind} intake from your instructions: analyse, ask, wait for answers, then ${then}.)`
     }
     if (isLocal(workspace)) return `${prompt}\n\n${pointer(kind, writeKit(workspace, s)[kind], s)}`
-    return `${inlineBrief(kind, workspace, s, prompt)}\n---\nStart with step 1 now.`
+    return withCompactBrief(prompt, compactBrief(kind, workspace, s))
   }
 
   orca.hooks.on('agent.launch.before', async (event, next) => {
@@ -197,18 +212,30 @@ export default function activate(orca: OrcaWorkerApi): void {
     return rewritten === null ? next(event) : next({ ...event, prompt: rewritten })
   })
 
-  const launchIntake = (kind: IntakeKind) => async () => {
+  const launchIntake = (kind: IntakeKind) => async (args: unknown) => {
     const s = await loadSettings()
+    const asked = (args as { issue?: unknown } | null)?.issue
+    const issue = typeof asked === 'string' && asked.trim() ? issueRef(asked) : null
+    if (asked !== undefined && !issue) return `Not a GitHub issue: ${String(asked)}. Use #123, owner/repo#123 or the issue's URL.`
     const context = await orca.host.call('workspace.readContext', {})
     if (!context?.workspaceId) return 'Open a workspace first: the intake runs in the focused one.'
     const workspace = await findWorkspace(context.workspaceId)
-    if (!isLocal(workspace))
-      return 'The interview commands need a workspace on this machine; on remote workspaces, describe the work in a new agent tab instead.'
-    const file = writeKit(workspace, s)[kind]
-    const prompt =
-      kind === 'feature'
-        ? `Ask me which feature I want to build. Then run the feature intake in ${file} for it and follow that file to the end.`
-        : `Run the project setup intake in ${file} for this workspace and follow that file to the end.`
+    const ask = issue
+      ? `Build the feature from GitHub issue ${issue}.`
+      : 'Ask me which feature I want to build; I may name a GitHub issue number or URL.'
+    let prompt: string
+    if (isLocal(workspace)) {
+      const file = writeKit(workspace, s, { issue: issue ?? undefined })[kind]
+      prompt =
+        kind === 'feature'
+          ? `${ask} Then run the feature intake in ${file} for it and follow that file to the end.`
+          : `Run the project setup intake in ${file} for this workspace and follow that file to the end.`
+    } else {
+      prompt = withCompactBrief(
+        kind === 'feature' ? ask : 'Run the project setup intake for this workspace.',
+        compactBrief(kind, workspace, s)
+      )
+    }
     await orca.host.call('agent.launch', { workspaceId: context.workspaceId, agent: s.defaultAgent, prompt })
     return `Started ${s.defaultAgent} with the ${kind} intake in ${context.displayName}.`
   }
@@ -220,15 +247,67 @@ export default function activate(orca: OrcaWorkerApi): void {
     return row ? { id: row.id, path: row.path, hostId: row.hostId } : null
   }
 
+  /** Path rules shared by every MCP tool: see `placeOf`. */
+  const placeAt = async (path: string): Promise<Place> => placeOf(path, await workspaceAt(path).catch(() => null))
+
+  /** Runs are keyed by the workspace's own path, so calls from a subfolder land on the same run. */
+  const runBase = async (path: string, slug: string) => {
+    const place = await placeAt(path)
+    return {
+      workspacePath: place.workspace?.path ?? place.root ?? path.replace(/\/+$/, ''),
+      workspaceId: place.workspace?.id ?? null,
+      slug
+    }
+  }
+
+  const runs = createTracker(orca, { settings: loadSettings, now: () => runtime.now(), port: MCP_PORT })
+  tracker = runs
+
   // Chats and orchestration workers never pass through hooks; the MCP server reaches them all.
   const tools = intakeTools({
     settings: loadSettings,
     roles,
-    async brief(kind, path, request, s) {
-      // Only folders Orca knows as workspaces are read; anything else gets an uninspected brief.
-      const workspace = await workspaceAt(path).catch(() => null)
-      orca.log(`intake_brief ${kind} for ${path}: ${workspace ? workspace.path : 'no Orca workspace, not inspected'}`)
-      return inlineBrief(kind, workspace, s, request)
+    async brief(kind, path, input, s) {
+      const place = await placeAt(path)
+      orca.log(`intake_brief ${kind} for ${path}: ${place.root ?? 'not inspected'}`)
+      const snapshot = snapshotAt(place.root)
+      return factoryFor(snapshot, s).build(kind, snapshot, briefOptions(snapshot, s, input)).markdown
+    },
+    async recordDecisions({ path, kind, request, decisions }, s) {
+      const place = await placeAt(path)
+      const date = new Date(runtime.now()).toISOString().slice(0, 10)
+      const markdown = formatDecisions(decisions, { date, kind, request })
+      const target = decisionsPath(s.decisionLog)
+      let reason = 'it is not a folder on this machine'
+      if (place.root) {
+        try {
+          const file = appendDecisions(place.root, s.decisionLog, markdown)
+          orca.log(`record_decisions: ${decisions.length} in ${file}`)
+          return `Recorded ${decisions.length} decision(s) in ${file}.`
+        } catch (error) {
+          reason = error instanceof Error ? error.message : String(error)
+        }
+      }
+      return `Intake Factory did not write in \`${path}\`: ${reason}. Append this to \`${target}\` in your workspace yourself, creating the file if needed:\n\n${markdown}`
+    },
+    async resumeBrief(path, slug) {
+      const base = await runBase(path, slug)
+      const run = await runs.get(base.workspacePath, slug)
+      if (!run) {
+        const here = (await runs.list()).filter((r) => r.workspacePath === base.workspacePath).map((r) => `${r.slug} (${r.phase})`)
+        throw new Error(`No run "${slug}" is recorded for ${base.workspacePath}.${here.length ? ` Runs here: ${here.join(', ')}.` : ''}`)
+      }
+      return renderResumeBrief(run, await loadSettings(), runtime.now())
+    },
+    async runStatus(path, slug, update) {
+      const { state, warnings } = await runs.update(await runBase(path, slug), update)
+      orca.log(`run_status ${state.key}: ${state.phase}`)
+      const lines = [
+        `Run \`${state.slug}\` in ${state.workspacePath}: ${phaseText(state)} (lanes ${state.lanes.done}/${state.lanes.total}, review round ${state.reviewRound}).`
+      ]
+      if (warnings.length) lines.push('', 'Budget warnings:', ...warnings.map((w) => `- ${w}`))
+      if (state.phase === 'pr') lines.push('', 'Paste this at the end of the PR body:', '', runSummary(state, runtime.now()))
+      return lines.join('\n')
     }
   })
   // Panels and tests reach the same tools without the network.
@@ -242,23 +321,63 @@ export default function activate(orca: OrcaWorkerApi): void {
     mcp = startMcpServer({
       port: runtime.mcpPort,
       name: MCP_NAME,
-      version: '0.1.0',
+      version: VERSION,
       instructions: async () => mcpInstructions(await loadSettings()),
       tools,
-      log: (line) => orca.log(line)
+      log: (line) => orca.log(line),
+      onState: (state) => runs.setServer(state)
     })
+  runs.start()
 
   orca.commands.register('intake.status', async () => {
     const s = await loadSettings()
-    return `Intake Factory is ${s.enabled ? 'on' : 'off'}; pipeline ${s.pipeline}. Agents reach it through the MCP server ${MCP_NAME} at http://127.0.0.1:${MCP_PORT}/mcp.`
+    await runs.poll()
+    const now = runtime.now()
+    const active = (await runs.list()).filter(isActive)
+    const lines = [
+      `Intake Factory is ${s.enabled ? 'on' : 'off'}; pipeline ${s.pipeline}.`,
+      runs.serverLine() ?? `MCP server: ${MCP_NAME} at http://127.0.0.1:${MCP_PORT}/mcp`,
+      active.length ? 'Active runs:' : 'No active runs.'
+    ]
+    for (const run of active) {
+      const flags = runs.isStalled(run.key) ? ', stalled: run Intake Factory: Resume' : ''
+      lines.push(
+        `- ${run.slug} in ${run.workspacePath}: ${phaseText(run)}, lanes ${run.lanes.done}/${run.lanes.total}, review round ${run.reviewRound}, ${duration(now - run.startedAt)} old${flags}`
+      )
+      for (const warning of budgetWarnings(run, s, now)) lines.push(`  - ${warning}`)
+    }
+    return lines.join('\n')
   })
-  void orca.host
-    .call('statusBar.update', {
-      id: 'intake',
-      text: 'Intake',
-      tooltip: `Intake Factory: agents analyse, ask, then deliver (MCP on port ${MCP_PORT})`
-    })
-    .catch(() => undefined)
+  /** The newest active run of the focused workspace, else the only active run anywhere. */
+  const runToResume = async (focused: Workspace | null): Promise<RunState | string> => {
+    const active = (await runs.list()).filter(isActive).sort((a, b) => b.updatedAt - a.updatedAt)
+    const here = focused ? active.find((r) => r.workspacePath === focused.path || r.workspaceId === focused.id) : undefined
+    if (here) return here
+    if (active.length === 1) return active[0]
+    if (!active.length) return 'No active Intake Factory run to resume.'
+    return `No active run in this workspace. Open the workspace of the run to resume: ${active.map((r) => `${r.slug} in ${r.workspacePath}`).join('; ')}.`
+  }
+
+  orca.commands.register('intake.resume', async () => {
+    const s = await loadSettings()
+    const context = await orca.host.call('workspace.readContext', {})
+    const focused = context?.workspaceId ? await findWorkspace(context.workspaceId) : null
+    const run = await runToResume(focused)
+    if (typeof run === 'string') return run
+    const sameWorkspace = !!focused && runKey(focused.path, run.slug) === run.key
+    const workspaceId = sameWorkspace ? context?.workspaceId : run.workspaceId
+    if (!workspaceId) return `Orca does not know the workspace of ${run.slug} (${run.workspacePath}); open it and resume from there.`
+    const agent = run.agent ?? s.defaultAgent
+    let fallback = ''
+    if ((await placeAt(run.workspacePath)).root) {
+      const file = join(kitDir(run.workspaceId ?? run.workspacePath), `resume-${run.slug}.md`)
+      writeFileSync(file, renderResumeBrief(run, s, runtime.now()), 'utf8')
+      fallback = ` If that tool is not available, read ${file} and follow it.`
+    }
+    const prompt = `${MARKER}: resume the run \`${run.slug}\` in ${run.workspacePath}. Call the \`resume_brief\` tool (Intake Factory MCP server) with workspace_path "${run.workspacePath}" and slug "${run.slug}", then follow what it returns.${fallback}`
+    await orca.host.call('agent.launch', { workspaceId, agent, prompt })
+    return `Started ${agent} to resume ${run.slug} in ${run.workspacePath}.`
+  })
   orca.commands.register('intake.project', launchIntake('project'))
   orca.commands.register('intake.feature', launchIntake('feature'))
 }

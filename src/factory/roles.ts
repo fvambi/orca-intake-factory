@@ -41,9 +41,13 @@ ${comms(tag)}
 const reviewer: Role = {
   id: 'reviewer',
   title: 'Reviewer',
-  render: (tag) => `# ${ROLE_HEADING}: reviewer
+  render: (tag) => `# ${ROLE_HEADING}: reviewer${tag.focus ? ` (${tag.focus})` : ''}
 
-You review the integrated change. You do not edit files.
+You review the integrated change. You do not edit files.${
+    tag.focus
+      ? `\n\n**Your focus: ${tag.focus}.** Other reviewers cover the rest at the same time, so stay in your focus. Name a serious problem outside it in one line at the end, without investigating it.`
+      : ''
+  }
 
 ## Rules
 

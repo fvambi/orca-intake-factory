@@ -1,60 +1,14 @@
 // Runs the hooks and commands as Orca would, against real folders on disk.
-import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
-import * as main from './worker'
+import { afterEach, assert, test } from 'orca/testing'
+import { readFileSync } from 'node:fs'
 import { handleRpc } from './mcp'
 import { intakeTools, mcpInstructions } from './agent-mcp'
 import { createRoleRegistry } from './factory/roles'
 import { DEFAULTS } from './settings'
-
-main.runtime.mcpPort = 0
 import { shellQuote, splitPrompt } from './command'
+import { cleanup, folder, hookWorkspaceId, mount } from './test-kit'
 
-const CAPS = ['workspace:read', 'agent:launch', 'settings:own']
-const HOOKS = ['agent.launch.before', 'agent.prompt.before']
-const COMMANDS = ['intake.project', 'intake.feature', 'intake.status']
-
-let counter = 0
-const created: string[] = []
-afterEach(() => {
-  for (const dir of created.splice(0)) rmSync(dir, { recursive: true, force: true })
-  rmSync(join(tmpdir(), 'orca-intake-factory', 'identity_wt2_local_intake-factory-test'), { recursive: true, force: true })
-})
-const folder = (files: Record<string, string>): string => {
-  const dir = join(tmpdir(), `intake-factory-test-${Date.now()}-${counter++}`)
-  created.push(dir)
-  mkdirSync(dir, { recursive: true })
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text, 'utf8')
-  return dir
-}
-
-// Real Orca ids: workspace.list rows use `identity:…`, hooks and readContext `<projectId>::<path>`.
-let hookWorkspaceId = ''
-const LIST_ID = 'identity:wt2:local:intake-factory-test'
-
-const mount = (path: string, settings: Record<string, unknown> = {}) => {
-  hookWorkspaceId = `p1::${path}`
-  return mountWorker(main, {
-    hooks: HOOKS,
-    commands: COMMANDS,
-    host: mockHost({
-      capabilities: CAPS,
-      settings: settings as never,
-      results: {
-        'workspace.list': {
-          workspaces: [
-            { id: LIST_ID, kind: 'worktree', name: 'app', project: 'app', projectId: 'p1', path, branch: 'main', hostId: 'local' }
-          ],
-          truncated: false
-        },
-        'workspace.readContext': { workspaceId: hookWorkspaceId, branch: 'main', displayName: 'app', terminals: [] },
-        'agent.launch': { terminalId: 't9' }
-      }
-    })
-  })
-}
+afterEach(cleanup)
 
 /** A launch as Orca sends it: flags, then the launch prompt (if any) after `'--'`. */
 const launch = (agent: string, terminalId = 't1', launchPrompt?: string) => ({
@@ -179,14 +133,6 @@ test('a terminal the worker never saw launch is found through the focused worksp
   await worker.deactivate()
 })
 
-test('a prompt whose workspace is unknown or remote gets the brief inline', async () => {
-  const worker = await mount(folder({}))
-  const text = await rewritten(await worker.hooks.fire('agent.prompt.before', prompt('Add a health check endpoint', 't8')))
-  assert.match(text, /^# Feature intake \(Intake Factory\)/)
-  assert.match(text, /## Request\n\nAdd a health check endpoint/)
-  await worker.deactivate()
-})
-
 const LANE_SPEC = '[intake-factory role=lane run=run_7 lane=api board="/repo x/.intake-factory/invites/board.md"]\nBuild the invites API.'
 
 test('a tagged dispatch gets its role protocol once, with the board path', async () => {
@@ -236,8 +182,8 @@ test('repo and settings questions join the brief', async () => {
   const file = pointedFile(
     await rewritten(await worker.hooks.fire('agent.prompt.before', prompt('Implement a webhook integration for Stripe')))
   )
-  assert.match(file, /\*\*Acme rules\*\*\n  - Which Jira epic is this under\?/)
-  assert.match(file, /\*\*Your standing feature questions\*\*\n  - Does legal need to review it\?/)
+  assert.match(file, /\*\*Acme rules\*\*\n  - `acme\.1` Which Jira epic is this under\?/)
+  assert.match(file, /\*\*Your standing feature questions\*\*\n  - `custom\.feature\.1` Does legal need to review it\?/)
   await worker.deactivate()
 })
 
@@ -294,7 +240,10 @@ test('the MCP server answers initialize with the protocol and lists its tools', 
   const tools = intakeTools({
     settings: async () => DEFAULTS,
     roles: createRoleRegistry(),
-    brief: async (kind, path) => `${kind} brief for ${path}`
+    brief: async (kind, path, input) => `${kind} brief for ${path}${input.issue ? ` (${input.issue})` : ''}`,
+    recordDecisions: async () => 'recorded',
+    runStatus: async () => 'ok',
+    resumeBrief: async () => 'resume'
   })
   const options = {
     port: 0,
@@ -315,7 +264,7 @@ test('the MCP server answers initialize with the protocol and lists its tools', 
   const list = (await handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, options)) as { result: { tools: { name: string }[] } }
   assert.deepEqual(
     list.result.tools.map((t) => t.name),
-    ['intake_brief', 'role_protocol']
+    ['intake_brief', 'record_decisions', 'run_status', 'resume_brief', 'role_protocol']
   )
   const call = (await handleRpc(
     { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'intake_brief', arguments: { kind: 'feature', workspace_path: '/w' } } },

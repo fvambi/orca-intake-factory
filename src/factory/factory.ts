@@ -2,7 +2,12 @@
 import { builtinDetectors } from './detectors.ts'
 import { builtinPacks } from './packs.ts'
 import { renderBrief } from './brief.ts'
+import { questionKey } from './decisions.ts'
+import { starterPack } from './starters.ts'
 import type { Detector, IntakeBrief, IntakeKind, IntakeOptions, Profile, Question, QuestionPack, Snapshot } from './types.ts'
+
+/** How many settled decisions a brief lists, newest kept. */
+const MAX_SETTLED = 30
 
 /** Entries that do not make a folder a project: an empty repo can hold these. */
 const SCAFFOLDING =
@@ -12,7 +17,8 @@ export type IntakeFactory = {
   registerDetector(detector: Detector): IntakeFactory
   registerPack(pack: QuestionPack): IntakeFactory
   profile(snapshot: Snapshot): Profile
-  packsFor(kind: IntakeKind, profile: Profile): QuestionPack[]
+  /** With `starterKit` on, project intakes also get the starter kit pack for the detected stack. */
+  packsFor(kind: IntakeKind, profile: Profile, options?: { starterKit?: boolean }): QuestionPack[]
   build(kind: IntakeKind, snapshot: Snapshot, options: IntakeOptions): IntakeBrief
 }
 
@@ -44,9 +50,10 @@ export function createIntakeFactory(seed: { detectors?: Detector[]; packs?: Ques
       const meaningful = [...snapshot.entries].filter((e) => !SCAFFOLDING.test(e))
       return { root: snapshot.root, isEmpty: meaningful.length === 0, signals: [...seen.values()] }
     },
-    packsFor(kind, profile) {
+    packsFor(kind, profile, options) {
       const ids = new Set(profile.signals.map((s) => s.id))
-      return [...packs.values()]
+      const starter = kind === 'project' && options?.starterKit ? [starterPack([...ids])] : []
+      return [...packs.values(), ...starter]
         .filter((p) => p.kinds.includes(kind))
         .filter((p) => !p.when?.length || p.when.some((id) => ids.has(id)))
         .filter((p) => !p.unless?.some((id) => ids.has(id)))
@@ -54,20 +61,27 @@ export function createIntakeFactory(seed: { detectors?: Detector[]; packs?: Ques
     },
     build(kind, snapshot, options) {
       const profile = factory.profile(snapshot)
-      const selected = factory.packsFor(kind, profile)
-      return { kind, profile, packs: selected, markdown: renderBrief(kind, profile, selected, options) }
+      const log = options.decisions ?? new Map()
+      // A per-request question (this feature's scope, say) is asked every time, whatever was recorded.
+      const perRequest = new Set([...packs.values()].flatMap((p) => p.questions.filter((q) => q.perRequest).map((q) => questionKey(p, q))))
+      const open = factory
+        .packsFor(kind, profile, options)
+        .map((p) => ({ ...p, questions: p.questions.filter((q) => q.perRequest || !log.has(questionKey(p, q))) }))
+        .filter((p) => p.questions.length)
+      const settled = [...log.values()].filter((d) => !perRequest.has(d.id)).slice(-MAX_SETTLED)
+      return { kind, profile, packs: open, settled, markdown: renderBrief(kind, profile, open, options, settled) }
     }
   }
   return factory
 }
 
 /** One question per non-empty line, as typed in Settings. */
-export function packFromLines(id: string, title: string, kinds: IntakeKind[], text: string): QuestionPack | null {
+export function packFromLines(id: string, title: string, kinds: IntakeKind[], text: string, perRequest = false): QuestionPack | null {
   const questions: Question[] = text
     .split('\n')
     .map((line) => line.replace(/^\s*[-*\d.)]+\s*/, '').trim())
     .filter(Boolean)
-    .map((line, i) => ({ id: `${id}.${i + 1}`, text: line }))
+    .map((line, i) => ({ id: `${id}.${i + 1}`, text: line, perRequest }))
   return questions.length ? { id, title, kinds, order: 90, questions } : null
 }
 
@@ -97,13 +111,14 @@ export function packsFromRepoConfig(text: string | null): QuestionPack[] {
     const questions = p.questions.flatMap((q, i): Question[] => {
       if (typeof q === 'string') return q.trim() ? [{ id: `${p.id}.${i + 1}`, text: q.trim() }] : []
       if (q && typeof q === 'object' && typeof (q as Question).text === 'string') {
-        const { id, text, why, options } = q as Question
+        const { id, text, why, options, perRequest } = q as Question
         return [
           {
             id: typeof id === 'string' ? id : `${p.id}.${i + 1}`,
             text,
             why,
-            options: Array.isArray(options) ? options.map(String) : undefined
+            options: Array.isArray(options) ? options.map(String) : undefined,
+            perRequest: perRequest === true || undefined
           }
         ]
       }
