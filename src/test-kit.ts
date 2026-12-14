@@ -20,11 +20,11 @@ const created: string[] = []
 /** Call from `afterEach`. */
 export const cleanup = () => {
   for (const dir of created.splice(0)) rmSync(dir, { recursive: true, force: true })
-  rmSync(join(tmpdir(), 'orca-intake-factory', 'identity_wt2_local_intake-factory-test'), { recursive: true, force: true })
+  rmSync(join(tmpdir(), 'orca-intake-factory', LIST_ID.replace(/[^A-Za-z0-9_-]/g, '_')), { recursive: true, force: true })
   at(0)
 }
 export const folder = (files: Record<string, string>): string => {
-  const dir = join(tmpdir(), `intake-factory-test-${Date.now()}-${counter++}`)
+  const dir = join(tmpdir(), `intake-factory-test-${process.pid}-${Date.now()}-${counter++}`)
   created.push(dir)
   mkdirSync(dir, { recursive: true })
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text, 'utf8')
@@ -33,7 +33,8 @@ export const folder = (files: Record<string, string>): string => {
 
 // Real Orca ids: workspace.list rows use `identity:…`, hooks and readContext `<projectId>::<path>`.
 export let hookWorkspaceId = ''
-export const LIST_ID = 'identity:wt2:local:intake-factory-test'
+/** Unique per test file: files run in parallel and each workspace id names its own kit folder. */
+export const LIST_ID = `identity:wt2:local:intake-factory-test-${process.pid}`
 
 export const mount = (path: string, settings: Record<string, unknown> = {}, hostId = 'local') => {
   hookWorkspaceId = `p1::${path}`
