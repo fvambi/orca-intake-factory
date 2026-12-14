@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Budgets:** **Lanes per plan** and **Time budget per run** settings. `run_status` returns a warning when a run exceeds them or the review round limit, and the person is notified.
 - **Remote workspaces:** SSH, runtime and WSL workspaces get a compact intake prompt that fits Orca's 4096-character launch limit and points at `intake_brief`. The interview commands now work there too.
 - A demo animation in the README.
-- CI on GitHub Actions (Node 22): lint, typecheck and the factory tests on every push and pull request.
+- CI on GitHub Actions (Node 22): lint, typecheck and the pure tests on every push and pull request.
 - Dev tooling as npm scripts: `lint`, `format`, `typecheck`, `test`, `test:ci`, `validate` and `types`.
 - Biome for linting and formatting (2 spaces, single quotes, no semicolons), enforced in CI.
 - Committed Orca typings in `.orca/types`, refreshed with `npm run types`.
