@@ -48,7 +48,6 @@ export function formatDecisions(entries: Decision[], meta: { date: string; kind:
   return `## ${meta.date} ${title}\n\n${lines.join('\n')}\n`
 }
 
-/** Parses the `decisions` argument of `record_decisions`. */
 export function parseDecisionList(value: unknown): Decision[] {
   if (!Array.isArray(value) || !value.length) throw new Error('decisions must be a non-empty array of { id, question, answer }')
   return value.map((item, i) => {

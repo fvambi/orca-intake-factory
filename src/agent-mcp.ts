@@ -33,9 +33,7 @@ export type IntakeToolDeps = {
   brief(kind: IntakeKind, path: string, input: { request?: string; issue?: string }, s: Settings): Promise<string>
   /** Appends to the workspace's decisions file; returns where, or the Markdown to append when it cannot write. */
   recordDecisions(input: { path: string; kind: IntakeKind; request?: string; decisions: Decision[] }, s: Settings): Promise<string>
-  /** Applies a conductor's progress report; returns the text to show it. */
   runStatus(path: string, slug: string, update: RunUpdate): Promise<string>
-  /** The resume brief for a recorded run. */
   resumeBrief(path: string, slug: string): Promise<string>
   roles: RoleRegistry
 }

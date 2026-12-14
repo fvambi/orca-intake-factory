@@ -48,7 +48,6 @@ export function classifyPrompt(prompt: string): IntakeKind | null {
   return null
 }
 
-/** The `gh issue view` command for an issue ref. */
 export function ghIssueView(ref: string): string {
   const repo = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(ref)
   const target = repo ? `${repo[2]} -R ${repo[1]}` : ref.replace(/^#/, '')

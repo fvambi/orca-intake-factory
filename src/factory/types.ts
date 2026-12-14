@@ -60,7 +60,6 @@ export type QuestionPack = {
 export type PipelineOptions = {
   /** `full` delivers every approved intake through plan, lanes, review, feedback and PR. */
   pipeline: 'full' | 'off'
-  /** The most lanes one plan may have. */
   maxLanes: number
   maxParallelLanes: number
   /** Agent ids for workers; empty means the conductor's own agent. */
