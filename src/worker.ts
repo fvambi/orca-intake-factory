@@ -8,7 +8,7 @@ import { createIntakeFactory, packFromLines, packsFromRepoConfig, type IntakeFac
 import { renderCompactBrief, renderSessionProtocol, withCompactBrief } from './factory/brief.ts'
 import type { IntakeKind, IntakeOptions, Snapshot } from './factory/types.ts'
 import { decisionsPath, formatDecisions, parseDecisions } from './factory/decisions.ts'
-import { appendDecisions, isLocal, placeOf, type Place, type Workspace } from './places.ts'
+import { appendDecisions, isLocal, readDecisions, placeOf, type Place, type Workspace } from './places.ts'
 import { createRoleRegistry, ROLE_HEADING } from './factory/roles.ts'
 import { parseTag } from './factory/tags.ts'
 import { classifyPrompt, issueRef, OPT_OUT } from './classify.ts'
@@ -102,10 +102,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   const snapshotAt = (root: string | null) => (root ? readSnapshot(root) : unknownSnapshot())
 
   /** Brief options with the decisions earlier intakes recorded in the folder. */
-  const briefOptions = (snapshot: Snapshot, s: Settings, extra: Pick<IntakeOptions, 'request' | 'issue'> = {}): IntakeOptions => ({
+  const briefOptions = (root: string | null, s: Settings, extra: Pick<IntakeOptions, 'request' | 'issue'> = {}): IntakeOptions => ({
     ...s,
     ...extra,
-    decisions: parseDecisions(snapshot.read(decisionsPath(s.decisionLog)))
+    decisions: parseDecisions(root ? readDecisions(root, s.decisionLog) : null)
   })
 
   /** The intake for agents that cannot read this machine's files: a call to `intake_brief`, plus a short fallback. */
@@ -135,8 +135,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       renderSessionProtocol(profile, factory.packsFor('project', profile, s), factory.packsFor('feature', profile, s), s),
       'utf8'
     )
-    writeFileSync(kit.project, factory.build('project', snapshot, briefOptions(snapshot, s)).markdown, 'utf8')
-    writeFileSync(kit.feature, factory.build('feature', snapshot, briefOptions(snapshot, s, feature)).markdown, 'utf8')
+    writeFileSync(kit.project, factory.build('project', snapshot, briefOptions(w.path, s)).markdown, 'utf8')
+    writeFileSync(kit.feature, factory.build('feature', snapshot, briefOptions(w.path, s, feature)).markdown, 'utf8')
     return kit
   }
 
@@ -271,7 +271,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const place = await placeAt(path)
       orca.log(`intake_brief ${kind} for ${path}: ${place.root ?? 'not inspected'}`)
       const snapshot = snapshotAt(place.root)
-      return factoryFor(snapshot, s).build(kind, snapshot, briefOptions(snapshot, s, input)).markdown
+      return factoryFor(snapshot, s).build(kind, snapshot, briefOptions(place.root, s, input)).markdown
     },
     async recordDecisions({ path, kind, request, decisions }, s) {
       const place = await placeAt(path)

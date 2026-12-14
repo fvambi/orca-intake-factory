@@ -1,26 +1,56 @@
 // The MCP tools that keep state, called as an agent calls them, against real folders on disk.
 import { afterEach, assert, test } from 'orca/testing'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { at, call, cleanup, folder, LIST_ID, mount, NOW } from './test-kit'
 
 afterEach(cleanup)
 
-test('record_decisions writes the git-excluded decisions file, and the next brief skips what it settled', async () => {
+test('record_decisions writes to the git common dir, and the next brief skips what it settled', async () => {
   const path = folder({ 'go.mod': 'module x' })
-  mkdirSync(join(path, '.git', 'info'), { recursive: true })
+  mkdirSync(join(path, '.git'), { recursive: true })
   const worker = await mount(path)
   const decisions = [{ id: 'stack.api.contract', question: 'API style?', answer: 'REST, versioned under /v1' }]
   const answer = await call(worker, 'record_decisions', { workspace_path: path, kind: 'feature', request: 'Add caching', decisions })
-  assert.equal(answer, `Recorded 1 decision(s) in ${path}/.intake-factory/decisions.md.`)
+  assert.equal(answer, `Recorded 1 decision(s) in ${path}/.git/intake-factory/decisions.md.`)
   assert.equal(
-    readFileSync(join(path, '.intake-factory', 'decisions.md'), 'utf8'),
+    readFileSync(join(path, '.git', 'intake-factory', 'decisions.md'), 'utf8'),
     '# Decisions (Intake Factory)\n\n## 2026-12-14 feature: Add caching\n\n- [stack.api.contract] API style? → REST, versioned under /v1\n'
   )
-  assert.equal(readFileSync(join(path, '.git', 'info', 'exclude'), 'utf8'), '.intake-factory/\n')
   const brief = await call(worker, 'intake_brief', { kind: 'feature', workspace_path: path })
   assert.ok(!brief.includes('`stack.api.contract` API style and contract'))
   assert.match(brief, /- `stack\.api\.contract` API style\? → \*\*REST, versioned under \/v1\*\* _\(2026-12-14\)_/)
+  await worker.deactivate()
+})
+
+test('decisions recorded in one worktree are settled in every worktree of the repository', async () => {
+  const main = folder({ 'go.mod': 'module x' })
+  mkdirSync(join(main, '.git', 'worktrees', 'feature'), { recursive: true })
+  writeFileSync(join(main, '.git', 'worktrees', 'feature', 'commondir'), '../..\n', 'utf8')
+  const linked = folder({ 'go.mod': 'module x' })
+  writeFileSync(join(linked, '.git'), `gitdir: ${join(main, '.git', 'worktrees', 'feature')}\n`, 'utf8')
+  const worker = await mount(linked)
+  const decisions = [{ id: 'stack.api.contract', question: 'API style?', answer: 'GraphQL' }]
+  await call(worker, 'record_decisions', { workspace_path: linked, kind: 'feature', decisions })
+  await worker.deactivate()
+  const other = await mount(main)
+  assert.match(
+    await call(other, 'intake_brief', { kind: 'feature', workspace_path: main }),
+    /- `stack\.api\.contract` API style\? → \*\*GraphQL\*\*/
+  )
+  await other.deactivate()
+})
+
+test('decisions a 0.2 preview wrote into the worktree are still settled', async () => {
+  const path = folder({ 'go.mod': 'module x' })
+  mkdirSync(join(path, '.git'), { recursive: true })
+  mkdirSync(join(path, '.intake-factory'), { recursive: true })
+  writeFileSync(join(path, '.intake-factory', 'decisions.md'), '## 2026-12-01 feature\n\n- [stack.api.contract] API style? → gRPC\n', 'utf8')
+  const worker = await mount(path)
+  assert.match(
+    await call(worker, 'intake_brief', { kind: 'feature', workspace_path: path }),
+    /- `stack\.api\.contract` API style\? → \*\*gRPC\*\*/
+  )
   await worker.deactivate()
 })
 

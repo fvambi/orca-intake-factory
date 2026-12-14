@@ -107,7 +107,7 @@
       {
         "key": "decisionLog",
         "title": "Decision log folder",
-        "description": "Folder in the repository for the decisions file (decisions.md) and each intake's plan, such as docs/intake, to share them through git. Empty keeps decisions in .intake-factory/decisions.md, which git ignores.",
+        "description": "Folder in the repository for the decisions file (decisions.md) and each intake's plan, such as docs/intake, to share them through git. Empty keeps them in the repository's git directory, shared by all its worktrees and never committed.",
         "type": "string",
         "default": "",
         "placeholder": "docs/intake"

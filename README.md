@@ -76,7 +76,7 @@ Each question in a brief carries an id, such as `stack.laravel.tests`. After you
 
 Later intakes in the workspace skip those questions and list them under **Already settled**. Questions that belong to one request, such as a feature's scope, are asked every time.
 
-The file is `.intake-factory/decisions.md`, which the plugin adds to `.git/info/exclude`, so it stays on your machine. To share decisions with your team through git, set **Decision log folder** (for example `docs/intake`): the file then lives at `docs/intake/decisions.md`. The plugin writes only inside the workspace. When it cannot write there (a remote workspace), the tool returns the Markdown and the agent appends it itself.
+The file is `intake-factory/decisions.md` inside the repository's git directory (`.git/` of the main checkout). Every worktree of the repository shares it, so a decision made in one worktree is settled in all of them, and git never commits it. Outside git it falls back to `.intake-factory/decisions.md`, which the plugin adds to `.git/info/exclude`. To share decisions with your team through git, set **Decision log folder** (for example `docs/intake`): the file then lives at `docs/intake/decisions.md`. The plugin writes only inside the workspace. When it cannot write there (a remote workspace), the tool returns the Markdown and the agent appends it itself.
 
 ### Your own questions
 
@@ -147,7 +147,7 @@ A worker whose task has the tag but not the protocol calls `role_protocol` itsel
 | Add the protocol to Claude Code sessions | on | Turns the terminal `--append-system-prompt` injection on or off. |
 | Feature intake | non-trivial | `always` runs it for every feature request. |
 | Questions per round | 8 | |
-| Decision log folder | empty | For example `docs/intake`: holds `decisions.md` and each intake's plan, shared through git. Empty keeps decisions in the git-ignored `.intake-factory/decisions.md`. |
+| Decision log folder | empty | For example `docs/intake`: holds `decisions.md` and each intake's plan, shared through git. Empty keeps decisions in the repository's git directory, shared by all its worktrees and never committed. |
 | Agent for the interview commands | `claude` | The agent the palette commands start. |
 | Delivery after the intake | full | `off`: the agent builds alone after the intake. |
 | Lanes per plan | 6 | The most lanes a plan may have before the conductor must re-plan or ask you. |

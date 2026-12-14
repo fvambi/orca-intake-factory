@@ -67,14 +67,42 @@ export function excludeFromGit(root: string, entry: string): void {
   }
 }
 
+const LEGACY_DECISIONS = '.intake-factory/decisions.md'
+const MAX_DECISIONS = 256 * 1024
+
+/**
+ * Where the workspace's decisions live. A decision log folder is part of the repository, shared
+ * through git. Without one they go to the git common dir, which every worktree of the repository
+ * shares and git never commits; outside git, to the git-excluded `.intake-factory/` folder.
+ */
+export function decisionsFile(root: string, decisionLog: string): string | null {
+  if (decisionLog.trim()) return inside(root, decisionsPath(decisionLog))
+  const gitDir = commonGitDir(root)
+  return gitDir ? join(gitDir, 'intake-factory', 'decisions.md') : join(root, LEGACY_DECISIONS)
+}
+
+const readSmall = (file: string | null): string => {
+  try {
+    return file && statSync(file).size <= MAX_DECISIONS ? readFileSync(file, 'utf8') : ''
+  } catch {
+    return ''
+  }
+}
+
+/** The decisions file's text, after this worktree's own `.intake-factory/decisions.md` from 0.2 previews. */
+export function readDecisions(root: string, decisionLog: string): string {
+  const file = decisionsFile(root, decisionLog)
+  const legacy = join(root, LEGACY_DECISIONS)
+  return [file === legacy ? '' : readSmall(legacy), readSmall(file)].filter(Boolean).join('\n')
+}
+
 /** Appends a decisions block to the workspace's decisions file and returns the file's path. */
 export function appendDecisions(root: string, decisionLog: string, markdown: string): string {
-  const rel = decisionsPath(decisionLog)
-  const file = inside(root, rel)
+  const file = decisionsFile(root, decisionLog)
   if (!file) throw new Error(`The decision log folder "${decisionLog}" is outside the workspace`)
   mkdirSync(dirname(file), { recursive: true })
   const fresh = !existsSync(file)
   appendFileSync(file, `${fresh ? '# Decisions (Intake Factory)\n\n' : '\n'}${markdown}`, 'utf8')
-  if (rel.startsWith('.intake-factory/')) excludeFromGit(root, '.intake-factory/')
+  if (file === join(root, LEGACY_DECISIONS)) excludeFromGit(root, '.intake-factory/')
   return file
 }
